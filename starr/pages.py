@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from starr.diseases import read_code
 from starr.fraud import Page
+from starr.rules import SETTINGS
 
 
 @dataclass
@@ -116,6 +117,19 @@ def read_amount(text) -> Decimal | None:
         return None
     value = Decimal(text.replace(",", ""))
     return -value if minus else value
+
+
+KNOWN_ITEMS = {name.replace(" ", ""): name for names in SETTINGS["line_items"].values() for name in names}
+
+
+def with_spaces(label: str) -> str:
+    """The reader sometimes joins words: "OTcharges". Put the spaces back when the letters are exactly a known item name."""
+    letters = label.replace(" ", "")
+    name = KNOWN_ITEMS.get(letters.lower())
+    if name is None:
+        return label
+    rest = iter(letters)
+    return "".join(" " if c == " " else next(rest) for c in name)
 
 
 # ---------- labels ----------
@@ -238,7 +252,7 @@ def bill_table(rows: list[list[Item]], file: str, started=False) -> tuple[list[L
             a, b = numbers[-3][1], numbers[-2][1]
             if a * b == value:
                 room = (max(a, b), int(min(a, b)))
-        lines.append(Line(label, value, file, box))
+        lines.append(Line(with_spaces(label), value, file, box))
     return (lines, *(part_total or (None, None)), room)
 
 

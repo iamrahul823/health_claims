@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from starr.pages import join_bills, read_amount, read_date, read_page
+from starr.pages import join_bills, read_amount, read_date, read_page, with_spaces
 
 
 def words(text):
@@ -68,6 +68,12 @@ class Values(unittest.TestCase):
             self.assertEqual(read_amount(text), Decimal(str(value)), text)
         for text in ("Single room", "14.0g/dL", "2026-11-05", "", "12 days"):
             self.assertIsNone(read_amount(text), text)
+
+
+    def test_joined_item_names(self):
+        self.assertEqual(with_spaces("OTcharges"), "OT charges")
+        self.assertEqual(with_spaces("Doctorvisit charges"), "Doctor visit charges")
+        self.assertEqual(with_spaces("Robotic surgery kit"), "Robotic surgery kit")  # not a known name: unchanged
 
 
 class Layouts(unittest.TestCase):

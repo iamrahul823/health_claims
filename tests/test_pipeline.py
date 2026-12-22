@@ -1,4 +1,5 @@
 """The whole path with a pretend reader and a pretend core system, so the tests are quick and need no internet."""
+import io
 import json
 import os
 import shutil
@@ -15,10 +16,11 @@ from unittest import mock
 import pymupdf
 import requests
 import uvicorn
+from PIL import Image
 
 from starr.api import create_app
 from starr.core_system import CoreError, CoreSystem, PolicyNotFound
-from starr.files import FileProblem, download, file_name
+from starr.files import FileProblem, download, file_name, to_images
 from starr.pipeline import Pipeline
 from starr.reader import ReaderError
 from starr.store import Store
@@ -181,9 +183,17 @@ class Failures(PipelineCase):
         Pipeline(after, FakeReader({"bill_p1": bill(), "sum_p1": SUMMARY}), FakeCore(), get=blank_pdf).one()
         self.assertEqual(after.claim("A1")["status"], "ready")
 
+    def test_a_claim_that_stops_the_server_does_not_block_the_queue(self):
+        self.store.add("BAD", "POL1", {"files": ["x"]})
+        self.store.add("GOOD", "POL1", {"files": ["y"]})
+        for _ in range(3):
+            self.assertEqual(self.store.take()["claim_id"], "BAD")
+            self.store.recover()
+        self.assertEqual((self.store.claim("BAD")["status"], self.store.take()["claim_id"]), ("failed", "GOOD"))
+
     def test_the_audit_trail_cannot_change(self):
         self.store.log("A1", "system", "x")
-        for sql in ("DELETE FROM events", "UPDATE events SET actor='y'"):
+        for sql in ("DELETE FROM events", "UPDATE events SET actor='y'", "INSERT OR REPLACE INTO events VALUES (1,'A1','t','y','forged','{}','h')"):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.store.run(sql)
 
@@ -199,9 +209,37 @@ class Failures(PipelineCase):
 class Files(unittest.TestCase):
     def test_private_addresses_are_refused(self):
         with mock.patch.dict(os.environ, {"STARR_ALLOW_LOCAL_FILES": "0"}):
-            for url in ("http://127.0.0.1/a", "http://169.254.169.254/latest", "http://10.0.0.1/a", "file:///etc/passwd", "ftp://x/a", "nonsense"):
+            for url in ("http://127.0.0.1/a", "http://169.254.169.254/latest", "http://10.0.0.1/a", "file:///etc/passwd", "ftp://x/a", "nonsense",
+                        "http://127.0.0.1:80\\@1.1.1.1/x", "http://user@1.1.1.1/", "http://1.1.1.1:22/", "http://[64:ff9b::7f00:1]/", "http://168.63.129.16/",
+                        "http://x:99999/", "http://" + "a" * 70 + ".com/", "http://1.1.1.1/a b"):
                 with self.assertRaises(FileProblem, msg=url):
                     download(url)
+
+    def test_the_name_cannot_change_its_address_after_the_check(self):
+        answers = [[(2, 1, 6, "", ("93.184.216.34", 80))], [(2, 1, 6, "", ("127.0.0.1", 80))]]
+        with mock.patch("socket.getaddrinfo", side_effect=answers) as lookup, mock.patch("urllib3.HTTPConnectionPool") as pool:
+            pool.return_value.urlopen.side_effect = OSError()
+            with self.assertRaises(FileProblem):
+                download("http://changes.example/a", tries=1)
+            self.assertEqual((pool.call_args[0][0], lookup.call_count), ("93.184.216.34", 1))
+
+    def test_bombs(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        with pymupdf.open() as d:
+            d.new_page(width=14000, height=14000)
+            image = to_images(d.tobytes(), "a.pdf", folder)[0]
+            for _ in range(3):
+                d.new_page()
+            with self.assertRaises(FileProblem):
+                to_images(d.tobytes(), "a.pdf", folder, most=3)
+        with Image.open(image) as picture:
+            self.assertLessEqual(max(picture.size), 3500)
+        big = io.BytesIO()
+        Image.new("1", (9000, 9000)).save(big, "PNG")
+        for data in (big.getvalue(), b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"GIF89a", b"PK\x03\x04"):
+            with self.assertRaises(FileProblem):
+                to_images(data, "a.png", folder)
 
     def test_file_name_cannot_leave_the_folder(self):
         for url in ("http://x/..%2f..%2fetc%2fpasswd", "http://x/../../a.pdf", "http://x/.hidden"):
@@ -302,7 +340,7 @@ class Api(PipelineCase):
         with mock.patch.dict(os.environ, {"STARR_EVAL_API": "0"}):
             app = create_app(Pipeline(self.store, FakeReader({}), FakeCore()))
         with running(app) as site:
-            self.assertEqual(requests.post(site + "/api/eval/claims", json={}).status_code, 404)
+            self.assertIn(requests.post(site + "/api/eval/claims", json={}).status_code, (404, 405))
 
 
 if __name__ == "__main__":

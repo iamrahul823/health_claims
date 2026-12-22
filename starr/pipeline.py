@@ -16,15 +16,15 @@ from PIL import Image
 
 from starr import fraud
 from starr.core_system import CoreError, PolicyNotFound
-from starr.files import FileProblem, download, file_name, to_images
+from starr.files import MAX_PAGES, FileProblem, download, file_name, to_images
 from starr.fraud import ClaimPages, Member, Page
 from starr.pages import PageRead, join_bills, read_page
 from starr.reader import ReaderError
 from starr.rules import BillLine, Claim, calculate, rupees
-from starr.store import Store
+from starr.store import MAX_ATTEMPTS, Store
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
-MAX_ATTEMPTS = 3
+MAX_CLAIM_BYTES = 300_000_000
 
 
 # ---------- reading ----------
@@ -56,7 +56,7 @@ def read_upright(reader, image: Path) -> list[dict]:
 
 def read_again(reader, image: Path) -> list[dict]:
     """A second reading at another size, to find out if a problem is on the paper or in our reading."""
-    with Image.open(image) as picture:
+    with Image.open(image, formats=["PNG"]) as picture:
         zoom = 1.5 if max(picture.size) < 2500 else 0.7
         path = image.with_name(image.stem + ".second.png")
         picture.resize((int(picture.width * zoom), int(picture.height * zoom)), Image.LANCZOS).save(path)
@@ -167,19 +167,31 @@ class Pipeline:
         except CoreError as error:
             return None, str(error)
 
-    def get_pages(self, claim, urls, problems) -> list[Path]:
+    def get_pages(self, claim, request, problems) -> list[Path]:
+        uploads = self.store.folder / "uploads"
+        jobs = [(url, lambda url=url: self.get(url)) for url in request.get("files", [])]
+        jobs += [(name.split("/", 1)[1], lambda name=name: (uploads / name).read_bytes()) for name in request.get("uploads", [])]
         folder, images, used = self.store.folder / "claims" / str(claim["number"]), [], set()
+        total = 0
         with ThreadPoolExecutor(4) as pool:
-            waiting = [(n, url, pool.submit(self.get, url)) for n, url in enumerate(urls, 1)]
-            for n, url, job in waiting:
-                name = file_name(url, n)
-                if Path(name).stem in used:
-                    name = f"{Path(name).stem}-{n}{Path(name).suffix}"
-                used.add(Path(name).stem)
-                try:
-                    images += to_images(job.result(), name, folder)
-                except FileProblem as problem:
-                    problems.append(f"File {name} could not be used: {problem}")
+            for start in range(0, len(jobs), 4):  # four files at a time, so a claim with many large files cannot fill the memory
+                waiting = [(start + k, name, pool.submit(job)) for k, (name, job) in enumerate(jobs[start:start + 4], 1)]
+                while waiting:
+                    n, url, job = waiting.pop(0)
+                    name = file_name(url, n)
+                    if Path(name).stem in used:
+                        name = f"{Path(name).stem}-{n}{Path(name).suffix}"
+                    used.add(Path(name).stem)
+                    try:
+                        data = job.result()
+                        total += len(data)
+                        if total > MAX_CLAIM_BYTES:
+                            raise FileProblem("the files of this claim are too large together")
+                        images += to_images(data, name, folder, MAX_PAGES - len(images))
+                    except FileProblem as problem:
+                        problems.append(f"File {name} could not be used: {problem}")
+                    except OSError:
+                        problems.append(f"File {name} could not be used: it is not on the server")
         return images
 
     def process(self, claim) -> tuple[dict, dict]:
@@ -194,7 +206,7 @@ class Pipeline:
         with ThreadPoolExecutor(1) as pool:
             policy_job = pool.submit(self.get_policy, claim["policy_number"])  # slow, so it runs during the reading
             self.store.progress(claim, "getting the files")
-            images = self.get_pages(claim, request["files"], problems)
+            images = self.get_pages(claim, request, problems)
             done("files")
             words = {}
             for n, image in enumerate(images, 1):

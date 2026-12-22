@@ -1,6 +1,7 @@
 """The web service. Start it with: uvicorn starr.api:app"""
 import json
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from starr import officer
+from starr import assistant, officer
 from starr.auth import Auth
 from starr.core_system import CoreSystem
 from starr.pipeline import Pipeline
@@ -30,18 +31,24 @@ HEADERS = {  # the browser runs only files from this server, and no other site c
 }
 
 
+def is_upload(path: str) -> bool:
+    return path == "/api/claims" or bool(re.fullmatch(r"/api/claims/\d+/reply", path))
+
+
 class EvalClaim(BaseModel):
     claim_id: str = Field(min_length=1, max_length=100)
     policy_number: str = Field(min_length=1, max_length=100)
     files: list[Annotated[str, Field(max_length=4000)]] = Field(min_length=1, max_length=200)
     network: bool | None = None
+    claim_type: str = Field("hospitalisation", max_length=40)  # not in the brief: the usual type when it is not sent
 
 
-def create_app(pipeline: Pipeline | None = None) -> FastAPI:
+def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
     @asynccontextmanager
     async def life(app):
         app.state.pipeline = p = pipeline or Pipeline(Store(os.environ.get("STARR_DATA") or "data"), Reader(), CoreSystem())
         app.state.auth = Auth(p.store)
+        app.state.assistant = helper or assistant.model_from_settings()
         app.state.sender = sender = officer.Sender(p.store, p.core)
         for job in (p.run, sender.run):
             threading.Thread(target=job, daemon=True).start()
@@ -49,8 +56,9 @@ def create_app(pipeline: Pipeline | None = None) -> FastAPI:
         for x in (p, sender):
             x.stopping = True
             x.wake.set()
-        if hasattr(p.reader, "stop"):
-            p.reader.stop()
+        for model in (p.reader, p.hand, app.state.assistant):
+            if hasattr(model, "stop"):
+                model.stop()
 
     app = FastAPI(title="Starr claims copilot", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
     https = (os.environ.get("STARR_PUBLIC_URL") or "").startswith("https://")
@@ -59,9 +67,9 @@ def create_app(pipeline: Pipeline | None = None) -> FastAPI:
     @app.middleware("http")
     async def protect(request: Request, call_next):
         size = request.headers.get("content-length", "0")
-        if request.method == "POST" and (not size.isdigit() or int(size) > (LARGEST_REQUEST if request.url.path == "/api/claims" else 1_000_000)):
+        if request.method == "POST" and (not size.isdigit() or int(size) > (LARGEST_REQUEST if is_upload(request.url.path) else 1_000_000)):
             return JSONResponse({"detail": "The request is too large"}, 413)
-        if request.method == "POST" and request.url.path == "/api/claims" and app.state.auth.user(request.cookies.get(app.state.cookie)) is None:
+        if request.method == "POST" and is_upload(request.url.path) and app.state.auth.user(request.cookies.get(app.state.cookie)) is None:
             return JSONResponse({"detail": "Please log in"}, 401)  # before the files are received
         request.scope["headers"] = [h for h in request.scope["headers"] if h[0] != b"range"]  # CVE-2025-62727: a crafted Range header can stop the server
         response = await call_next(request)
@@ -86,7 +94,7 @@ def create_app(pipeline: Pipeline | None = None) -> FastAPI:
             p = request.app.state.pipeline
             if p.store.run("SELECT COUNT(*) AS n FROM claims WHERE status='queued'")[0]["n"] >= MOST_WAITING:
                 raise HTTPException(429, "Too many claims are waiting. Try again later")
-            p.store.add(claim.claim_id, claim.policy_number.strip(), {"files": claim.files, "network": claim.network, "policy_number": claim.policy_number.strip()})
+            p.store.add(claim.claim_id, claim.policy_number.strip(), {"files": claim.files, "network": claim.network, "claim_type": claim.claim_type, "policy_number": claim.policy_number.strip()})
             p.wake.set()
             base = os.environ.get("STARR_PUBLIC_URL") or str(request.base_url)
             return {"status_url": f"{base.rstrip('/')}/api/eval/claims/{quote(claim.claim_id, safe='')}"}

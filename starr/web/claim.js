@@ -1,10 +1,13 @@
 // One claim: what the system read, what it proposes, and the officer's decision.
 import { h, api, money, day, clock, span, plural, KIND, say, picture } from './lib.js';
 import { bench } from './bench.js';
+import { askView } from './ask.js';
+import { letterView } from './letter.js';
+import { correct, addReply } from './correct.js';
 import { state, frame, onKeys, typing, mark, shown, DECISION, FLAG } from './app.js';
 
 const FIELDS = [['patient', 'Patient'], ['age', 'Age'], ['sex', 'Sex'], ['date_of_birth', 'Date of birth'], ['policy', 'Policy number'], ['admission', 'Admitted'], ['discharge', 'Discharged'],
-  ['diagnosis', 'Diagnosis'], ['procedure', 'Treatment'], ['room_rate', 'Room'], ['hospital', 'Hospital'], ['bill_no', 'Bill number'], ['page_date', 'Date on the page'], ['printed_total', 'Printed total']];
+  ['diagnosis', 'Diagnosis'], ['icd', 'Disease code'], ['procedure', 'Treatment'], ['room_rate', 'Room rent a day'], ['room_days', 'Room days'], ['hospital', 'Hospital'], ['bill_no', 'Bill number'], ['page_date', 'Date on the page'], ['printed_total', 'Printed total']];
 const same = v => String(v).toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '').replace(/[il1]/g, '1').replace(/[o0]/g, '0');
 
 export async function claimView(number, { every }) {
@@ -12,6 +15,7 @@ export async function claimView(number, { every }) {
   if (c.status !== 'ready') return waiting(c, number, every);
   const r = c.result, pages = new Map(r.pages.map(p => [p.file, p])), key = f => `${number}/${f}`;
   const checked = new Set(), decided = c.decision, zero = ['query', 'reject'].includes(r.decision);
+  const canFix = !decided && !!r.work, fresh = () => claimView(number, { every }), fix = what => correct(c, number, state.me, what, fresh, (file, field, line) => { const p = pages.get(file); show(line != null ? p.lines[line].page : file, line != null ? p.lines[line].box : p.boxes[field] || null, null, false, line != null); });
   let current = null;
 
   // ---------- the bench ----------
@@ -59,19 +63,24 @@ export async function claimView(number, { every }) {
       e.stopPropagation();
       const next = row.nextElementSibling;
       if (next?.classList.contains('quote')) { next.remove(); b.setAttribute('aria-expanded', 'false'); return; }
-      row.after(h('blockquote.quote', {}, h('p', {}, text), h('cite', {}, `Clause ${number}, ${planName(r.policy?.plan)} policy wording`)));
+      const label = row.querySelector('.name').textContent;
+      row.after(h('blockquote.quote', {}, h('p', {}, text), h('cite', {}, `Clause ${number}, ${planName(r.policy?.plan)} policy wording`),
+        state.me.assistant ? h('button.explain', { onclick: () => { turn('ask'); talk.send(`Explain why clause ${number} changes "${label}" in this claim.`); } }, 'Explain this for this claim') : null));
       b.setAttribute('aria-expanded', 'true');
     } }, `Clause ${number}`);
     return b;
   }
+  const taken = new Set();
   const lines = r.lines.map(l => {
     const cut = Number(l.payable) !== Number(l.billed);
-    const found = pages.get(l.page)?.lines.length ? pages.get(l.page).lines : r.pages.flatMap(p => p.lines);
-    const source = found.find(x => x.label === l.label && Number(x.amount) === Number(l.billed));
-    const why = h('span.why', {}, cut ? nice(l.reason) : ''), row = h('div.line', { class: 'line' + (cut ? ' cut' : '') });
+    const bill = r.pages.find(p => p.kind === 'bill' && p.lines.length), at = bill ? bill.lines.findIndex((x, i) => !taken.has(i) && x.page === l.page && x.label === l.label && Number(x.amount) === Number(l.billed)) : -1;
+    taken.add(at);
+    const source = bill?.lines[at]?.box ? bill.lines[at] : null;
+    const why = h('span.why', {}, nice(l.reason)), row = h('div.line', { class: 'line' + (cut ? ' cut' : '') });
     const press = quick => source && show(source.page, source.box, row, quick, true);
     row.append(h('button.name', { onclick: () => press(false), disabled: !source, title: source ? 'Show on the bill' : null }, l.label), why, h('span.num.was', {}, cut ? h('s', {}, money(l.billed)) : ''), h('span.num', {}, money(l.payable)));
-    if (cut) why.append(' ', clauseButton(row, l.clause) || '');
+    why.append(' ', clauseButton(row, l.clause) || '');
+    if (canFix && at >= 0) why.append(' ', h('button.fix', { 'aria-label': `Correct ${l.label}`, onclick: () => fix({ line: { page: bill.file, number: at, label: l.label, amount: l.billed } }) }, 'Correct'));
     row.press = press;
     row.addEventListener('click', e => { if (!e.target.closest('button')) press(false); });
     return row;
@@ -81,16 +90,17 @@ export async function claimView(number, { every }) {
   // ---------- facts with every page that shows them ----------
   const core = r.policy ? { patient: r.policy.name, date_of_birth: r.policy.date_of_birth, sex: r.policy.sex } : {};
   const final = { patient: r.fields.patient_name, admission: r.fields.admission_date, discharge: r.fields.discharge_date, diagnosis: r.fields.diagnosis, policy: c.policy_number };
-  const text = (name, v, p) => name === 'printed_total' ? money(v) : name === 'room_rate' ? `${money(v)} a day${p?.fields.room_days ? ` for ${plural(p.fields.room_days, 'day')}` : ''}` : /^\d{4}-\d\d-\d\d$/.test(v) ? day(v) : name === 'sex' ? ({ M: 'Male', F: 'Female' })[v] || v : String(v);
+  const text = (name, v, p) => name === 'printed_total' ? money(v) : name === 'room_rate' ? money(v) : /^\d{4}-\d\d-\d\d$/.test(v) ? day(v) : name === 'sex' ? ({ M: 'Male', F: 'Female' })[v] || v : String(v);
+  const note = name => { const x = r.work?.corrections.findLast(x => x.field === name); return x ? h('small', {}, `Corrected by ${x.officer}. It was ${/^\d{4}-\d\d-\d\d$/.test(x.old) ? day(x.old) : x.old || 'empty'}`) : null; };
   const facts = FIELDS.map(([name, label]) => {
-    const on = r.pages.filter(p => p.fields[name] != null && p.fields[name] !== '' && (p.boxes[name] || name === 'room_rate' && p.boxes.room));
+    const on = r.pages.filter(p => p.fields[name] != null && p.fields[name] !== '' && (p.boxes[name] || ['room_rate', 'room_days', 'icd'].includes(name) && (p.boxes.room || p.boxes.diagnosis) || r.work?.corrections.some(x => x.page === p.file && x.field === name)));
     const main = final[name] ?? core[name] ?? on[0]?.fields[name];
-    if (main == null || main === '') return null;
-    return h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, text(name, main, on[0])), h('span.from', {}, on.map(p => {
+    if (main == null || main === '') return canFix && ['admission', 'discharge', 'diagnosis', 'room_rate', 'printed_total'].includes(name) ? h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, 'Not found'), h('span.from', {}, h('button.fix', { 'aria-label': `Add ${label.toLowerCase()}`, onclick: () => fix({ field: name, label, on: r.pages.filter(p => name === 'room_rate' || name === 'printed_total' ? p.kind === 'bill' : ['bill', 'discharge'].includes(p.kind)) }) }, 'Add it')))) : null;
+    return h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, text(name, main, on[0]), note(name)), h('span.from', {}, on.map(p => {
       const differs = name !== 'page_date' && same(p.fields[name]) !== same(main) && !(name === 'age' && Math.abs(p.fields[name] - main) <= 1);
-      const b = h('button.source', { class: 'source' + (differs ? ' differs' : ''), onclick: () => show(p.file, p.boxes[name] || p.boxes.room, b) }, KIND[p.kind], differs ? h('em', {}, text(name, p.fields[name], p)) : null);
+      const b = h('button.source', { class: 'source' + (differs ? ' differs' : ''), onclick: () => show(p.file, p.boxes[name] || (name === 'icd' ? p.boxes.diagnosis : ['room_rate', 'room_days'].includes(name) ? p.boxes.room : null), b) }, KIND[p.kind], differs ? h('em', {}, text(name, p.fields[name], p)) : null);
       return b;
-    }), core[name] != null ? h('span.source.fixed', {}, 'Core system') : null)));
+    }), core[name] != null ? h('span.source.fixed', {}, 'Core system') : null, canFix ? h('button.fix', { 'aria-label': `Correct ${label.toLowerCase()}`, onclick: () => fix({ field: name, label, on: on.length ? on : [] }) }, 'Correct') : null)));
   });
 
   // ---------- decision ----------
@@ -117,9 +127,9 @@ export async function claimView(number, { every }) {
       try { await api(`/claims/${number}/decision`, { round: c.round, checked: [...checked], ...body }); dialog.close(); await claimView(number, { every }); say('The decision is saved'); }
       catch (error) { problem.textContent = `${error.message} Your changes are still here.`; yes.disabled = false; yes.textContent = 'Try again'; }
     });
-    const next = body.decision === 'reject' && state.me.role !== 'supervisor' ? 'A supervisor must confirm this. The core system is told only after that.'
-      : body.decision === 'query' ? 'Nothing is paid until the query is answered. The time limit keeps running.' : 'This goes to the core system.';
-    const dialog = h('dialog.ask', { onclose: () => dialog.remove() }, h('h2', {}, { approve: `Approve ${money(body.payable)}?`, partial: `Approve ${money(body.payable)} of ${money(billed)}?`, query: 'Send a query?', reject: state.me.role === 'supervisor' ? 'Reject this claim?' : 'Recommend rejection?' }[body.decision]),
+    const next = state.me.role !== 'supervisor' && (body.decision === 'reject' || body.decision !== 'query' && c.second_person) ? `${body.decision === 'reject' ? '' : c.second_person + '. '}A supervisor must confirm this. The core system is told only after that.`
+      : body.decision === 'query' ? 'Nothing is paid until the query is answered. The time limit keeps running. You can print the letter in the next step.' : 'This goes to the core system.';
+    const dialog = h('dialog.ask', { onclose: () => dialog.remove() }, h('h2', {}, { approve: `Approve ${money(body.payable)}?`, partial: `Approve ${money(body.payable)} of ${money(billed)}?`, query: 'Save this query?', reject: state.me.role === 'supervisor' ? 'Reject this claim?' : 'Recommend rejection?' }[body.decision]),
       h('p', {}, `${r.fields.patient_name || c.claim_id}. ${next}`), problem, h('div.acts', {}, h('button', { onclick: () => dialog.close() }, 'Go back'), yes));
     document.body.append(dialog); dialog.showModal(); yes.focus();
   }
@@ -150,29 +160,48 @@ export async function claimView(number, { every }) {
 
   function outcome() {
     const committee = decided.sent === 'committee', boss = state.me.role === 'supervisor';
-    const stamp = h('div.stamp', { class: `stamp ${decided.decision}` }, h('b', {}, committee ? 'Rejection recommended' : { approve: 'Approved', partial: 'Approved in part', reject: 'Rejected', query: 'Query sent' }[decided.decision]),
+    const stamp = h('div.stamp', { class: `stamp ${decided.decision}` }, h('b', {}, committee ? decided.decision === 'reject' ? 'Rejection recommended' : 'Payment recommended' : { approve: 'Approved', partial: 'Approved in part', reject: 'Rejected', query: 'Query sent' }[decided.decision]),
       h('span', {}, `${money(decided.payable)}, ${decided.officer}, ${clock(decided.at)}`));
-    const sent = committee ? (boss ? 'Read the reason, then confirm or open the claim again.' : 'Waiting for a supervisor.') : decided.sent === 'confirmed' ? `The core system has it: ${decided.reference}`
+    const sent = committee ? (decided.decision === 'reject' ? '' : c.second_person + '. ') + (boss ? 'Check it, then confirm or open the claim again.' : 'Waiting for a supervisor.') : decided.sent === 'confirmed' ? `The core system has it: ${decided.reference}`
       : decided.sent === 'problem' ? `Not sent: ${decided.problem}` : decided.tries ? 'The core system does not answer. We keep trying. You do not need to send it again.' : 'On its way to the core system.';
     const problem = h('p.problem', { role: 'alert' });
     const act = async (path, body) => { try { await api(`/claims/${number}/${path}`, { round: c.round, ...body }); await claimView(number, { every }); } catch (e) { problem.textContent = e.message; } };
     const again = () => { const why = h('input', { id: 'again', maxlength: 1000 }); panel.append(h('form.change', { onsubmit: e => { e.preventDefault(); act('reopen', { reason: why.value }); } }, h('label', { for: 'again' }, 'Why do you open it again?'), why, h('button', {}, 'Open the claim again'))); why.focus(); };
     const next = shown().find(x => x.number !== number && x.status === 'ready' && !x.final);
     return [stamp, h('p.sent', {}, sent), decided.reason ? h('p.small', {}, `${state.me.reasons[decided.reason_code] || ''}: ${decided.reason}`) : null, problem,
-      h('div.acts', {}, boss && decided.sent !== 'waiting' ? h('button', { onclick: again }, 'Open again') : null, committee && boss ? h('button.main', { onclick: () => act('confirm', {}) }, 'Confirm the rejection') : null,
-        next && !(committee && boss) ? h('a.button.main', { href: `#/claim/${next.number}` }, 'Next claim') : h('a.button', { href: '#/claims' }, 'Back to the list'))].filter(Boolean);
+      h('div.acts', {}, boss && decided.sent !== 'waiting' ? h('button', { onclick: again }, 'Open again') : null, decided.sent === 'problem' ? h('button', { onclick: () => act('resend', {}) }, 'Send again') : null,
+        committee ? null : h('button', { onclick: () => turn('letter') }, 'Letter'), decided.decision === 'query' && r.work && decided.sent !== 'waiting' ? h('button.main', { onclick: () => addReply(c, number, fresh) }, 'Add the reply') : null, committee && boss ? h('button.main', { onclick: () => act('confirm', {}) }, decided.decision === 'reject' ? 'Confirm the rejection' : 'Confirm the payment') : null,
+        next && !(committee && boss) ? h('a.button', { class: decided.decision === 'query' ? 'button' : 'button main', href: `#/claim/${next.number}` }, 'Next claim') : h('a.button', { href: '#/claims' }, 'Back to the list'))].filter(Boolean);
   }
 
   // ---------- the page ----------
-  const history = h('details.history', {}, h('summary', {}, `History, ${plural(c.events.length, 'record')}`), c.events.map(e => h('div.entry', {}, h('time', {}, clock(e.at)), h('span', {}, h('b', {}, e.action[0].toUpperCase() + e.action.slice(1)), h('small', {}, e.actor)), h('code', {}, e.hash))));
+  const named = f => f === 'line' ? 'Bill line' : { network: 'Network hospital', claim_type: 'Claim type' }[f] || FIELDS.find(x => x[0] === f)?.[1] || f;
+  const history = h('details.history', {}, h('summary', {}, `History, ${plural(c.events.length, 'record')}`), c.events.map(e => h('div.entry', {}, h('time', {}, clock(e.at)), h('span', {}, h('b', {}, e.action[0].toUpperCase() + e.action.slice(1)), h('small', {}, [e.actor, e.action === 'value corrected' && `${named(e.detail.field)}: ${e.detail.old || 'empty'} is now ${e.detail.new || 'empty'}. ${e.detail.reason}`, e.detail.reason_code && `${state.me.reasons[e.detail.reason_code]}: ${e.detail.reason}`].filter(Boolean).join('. '))), h('code', {}, e.hash))),
+    r.versions ? h('p.small', {}, 'Rules used: ' + Object.entries(r.versions).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ')) : null);
+  const talk = askView(c, number, { show: (file, box, el) => show(file, box, el, false, true), quote: planName(r.policy?.plan) });
+  const review = h('div.review'), letter = letterView(c, number), views = { review, letter: letter.el, ask: talk.el };
+  const tabsOf = [['review', 'Review'], ['letter', 'Letter'], ['ask', 'Ask the assistant']].map(([k, name]) => h('button', { 'data-view': k, onclick: () => turn(k) }, name));
+  function turn(k) {
+    for (const [name, el] of Object.entries(views)) el.hidden = name !== k;
+    tabsOf.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === k)));
+    if (k === 'ask') talk.open();
+    if (k === 'letter') letter.open();
+  }
   frame('', h('div.head.of-claim', {}, h('div', {}, h('a.back', { href: '#/claims' }, 'Claims'), h('h1', {}, r.fields.patient_name || c.claim_id),
       h('p.lead', {}, [c.claim_id, r.policy && `${planName(r.policy.plan)}, sum insured ${money(r.policy.sum_insured)}`, r.fields.admission_date && `${day(r.fields.admission_date)} to ${day(r.fields.discharge_date)}`].filter(Boolean).join('. ')))),
     h('div.verdict', {}, h('div', {}, h('span', {}, 'Billed'), h('b', {}, money(billed))), h('div', {}, h('span', {}, 'Not payable'), h('b', {}, money(billed - (r.payable_amount || 0)))), h('div.pay', {}, h('span', {}, zero && r.decision === 'query' ? 'Payable if the query is resolved' : 'To pay'), h('b', {}, money(r.payable_amount)))),
+    h('div.tabs.views', {}, tabsOf), review, letter.el, talk.el, panel);
+  review.append(...[
     warnings.length ? h('section', {}, h('h2', {}, warnings.length === 1 ? 'Check one thing first' : `Check ${warnings.length} things first`), h('ul.warnings', {}, warnings)) : null,
-    h('section', {}, h('h2', {}, 'Bill'), h('p.small', {}, 'Choose a line to see it on the paper.'), h('div.bill', {}, lines, afterLines, h('div.line.total', {}, h('span.name', {}, 'To pay'), h('span'), h('span'), h('span.num', {}, money(r.payable_amount))))),
+    h('section', {}, h('h2', {}, 'Bill'), h('p.small', {}, 'Choose a line to see it on the paper.'), h('div.bill', {}, lines, afterLines, h('div.line.total', {}, h('span.name', {}, 'To pay'), h('span'), h('span'), h('span.num', {}, money(r.payable_amount)))), canFix && r.pages.some(p => p.kind === 'bill') ? h('button.fix.add', { onclick: () => fix({ newLine: (r.pages.find(p => p.kind === 'bill' && p.lines.length) || r.pages.find(p => p.kind === 'bill')).file }) }, 'Add a line that was missed') : null),
     h('section', {}, h('h2', {}, 'What the pages say'), h('dl.knowns', {}, facts)),
+    r.work ? h('section', {}, h('h2', {}, 'Papers and facts'), h('dl.knowns', {},
+      h('div.known', {}, h('dt', {}, 'Papers'), h('dd', {}, h('b', {}, r.missing.length ? r.missing.map(m => `${KIND[m.kind]} ${m.sure ? 'is missing' : 'is not here'}`).join('. ') : 'All papers of clause 7.1 are here'), h('span.from', {}, decided ? null : h('button.fix', { onclick: () => addReply(c, number, fresh) }, 'Add pages')))),
+      [['network', 'Network hospital', { true: 'Yes', false: 'No' }[r.work.facts.network] || 'Not known'], ['claim_type', 'Claim type', state.me.claim_types[r.work.facts.claim_type] || r.work.facts.claim_type]].map(([f, label, v]) =>
+        h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, v), h('span.from', {}, canFix ? h('button.fix', { 'aria-label': `Correct ${label.toLowerCase()}`, onclick: () => fix({ field: f, label, on: [] }) }, 'Correct') : null)))))) : null,
     hints.length ? h('section', {}, h('h2', {}, 'Good to know'), h('ul.hints', {}, hints.map(s => h('li', {}, nice(s.message), ' ', s.files.filter(f => pages.has(f)).slice(0, 2).map(f => { const b = h('button.source', { onclick: () => show(f, boxFor(s, pages.get(f)), b) }, KIND[pages.get(f).kind]); return b; }))))) : null,
-    history, panel);
+    history].filter(Boolean));
+  turn('review');
   refresh();
 
   if (decided?.sent === 'waiting') every(2500, async () => { const fresh = await api(`/claims/${number}`); if (fresh.decision?.sent !== decided.sent || fresh.decision?.tries !== decided.tries) { Object.assign(decided, fresh.decision); refresh(); } });
@@ -181,6 +210,9 @@ export async function claimView(number, { every }) {
     const rows = lines.filter(l => !l.querySelector('.name').disabled), i = rows.indexOf(current);
     if (e.key === 'j' || e.key === 'k') { e.preventDefault(); const row = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'j' ? 1 : -1)))]; if (row) { row.scrollIntoView({ block: 'nearest' }); row.press(true); } }
     if (e.key === 'Escape') spread();
+    if (e.key === 'a') { e.preventDefault(); turn('ask'); }
+    if (e.key === 'r') turn('review');
+    if (e.key === 'l') turn('letter');
     if (/^[1-9]$/.test(e.key) && r.pages[e.key - 1]) show(r.pages[e.key - 1].file, null, null, true);
     if (e.key === 'n') { const next = shown().find(x => x.number !== number && x.status === 'ready' && !x.final); if (next) location.hash = `#/claim/${next.number}`; }
   });

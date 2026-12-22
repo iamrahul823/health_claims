@@ -67,7 +67,7 @@ function login() {
 const FILTERS = {
   todo: ['To decide', c => c.status === 'ready' && !c.final],
   warn: ['Warnings', c => c.status === 'ready' && !c.final && c.flags.length],
-  committee: ['Rejections to confirm', c => c.sent === 'committee'],
+  committee: ['To confirm', c => c.sent === 'committee'],
   work: ['Being read', c => ['queued', 'processing', 'failed'].includes(c.status)],
   done: ['Decided', c => c.final && c.sent !== 'committee'],
   all: ['All', () => true],
@@ -86,7 +86,7 @@ export function shown() {
 function statusOf(c) {
   if (c.status === 'failed') return h('span.word.query', {}, 'Could not be read');
   if (c.status !== 'ready') return h('span.reading', {}, c.status === 'queued' ? 'In the queue' : c.step || 'Starting');
-  if (c.sent === 'committee') return h('span', {}, 'Rejection to confirm');
+  if (c.sent === 'committee') return h('span', {}, c.final === 'reject' ? 'Rejection to confirm' : 'Payment to confirm');
   if (c.final) return h('span', {}, mark(c.final), h('small', {}, c.sent === 'confirmed' ? `${c.officer}, sent` : c.sent === 'problem' ? 'Not sent' : 'Sending'));
   return mark(c.proposed);
 }
@@ -96,7 +96,7 @@ async function claims() {
   const body = h('div.list');
   const find = h('input', { type: 'search', id: 'find', placeholder: 'Name, claim or policy', 'aria-label': 'Search claims', value: state.search, oninput: e => { state.search = e.target.value; draw(); } });
   frame('#/claims', h('div.head', {}, h('div', {}, head, sub), find), tabs, body,
-    h('p.keys', {}, h('kbd', {}, 'J'), h('kbd', {}, 'K'), ' move   ', h('kbd', {}, 'Enter'), ' open   ', h('kbd', {}, '/'), ' search'));
+    h('p.keys', {}, h('kbd', {}, 'J'), h('kbd', {}, 'K'), ' move   ', h('kbd', {}, 'Enter'), ' open   ', h('kbd', {}, '/'), ' search   ', h('kbd', {}, 'H'), ' hide or show the pages'));
   let last = '';
 
   function focus(c, scroll) {
@@ -163,12 +163,15 @@ function upload() {
   const pick = h('input', { type: 'file', id: 'files', multiple: true, accept: '.pdf,.jpg,.jpeg,.png', onchange: e => { add(e.target.files); e.target.value = ''; } });
   const policy = h('input', { id: 'policy', required: true, autocomplete: 'off', placeholder: 'STH2400074', spellcheck: false });
   const number = h('input', { id: 'number', autocomplete: 'off', spellcheck: false });
+  const network = h('select', { id: 'network' }, [['', 'Not known'], ['yes', 'Yes'], ['no', 'No']].map(([k, v]) => h('option', { value: k }, v)));
+  const types = Object.entries(state.me.claim_types), type = h('select', { id: 'type' }, types.map(([k, v]) => h('option', { value: k }, v)));
   const send = h('button.main', { disabled: true }, 'Read this claim');
   const drop = h('label.drop', { for: 'files', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); } }, h('b', {}, 'Drop all files of the claim here'), h('span', {}, 'or choose them. PDF, JPG or PNG, 50 MB for each file.'), pick);
   frame('#/new', h('div.head', {}, h('div', {}, h('h1', {}, 'New claim'), h('p.lead', {}, 'Add the files in any order. The type of each page is found for you.'))),
     h('form.new', { onsubmit: submit }, drop, list,
-      h('div.pair', {}, h('div', {}, h('label', { for: 'policy' }, 'Policy number'), policy), h('div', {}, h('label', { for: 'number' }, 'Claim number, if there is one'), number)), problem, send));
+      h('div.pair', {}, h('div', {}, h('label', { for: 'policy' }, 'Policy number'), policy), h('div', {}, h('label', { for: 'number' }, 'Claim number, if there is one'), number)),
+      h('div.pair', {}, h('div', {}, h('label', { for: 'network' }, 'Network hospital'), network), types.length > 1 ? h('div', {}, h('label', { for: 'type' }, 'Claim type'), type) : null), problem, send));
   bench.top(h('b', {}, 'New claim')); bench.foot(); bench.onpick = null; bench.set([]);
 
   function add(more) {
@@ -190,7 +193,7 @@ function upload() {
   async function submit(e) {
     e.preventDefault(); problem.textContent = ''; send.disabled = true; send.textContent = 'Sending the files';
     const form = new FormData();
-    form.append('policy_number', policy.value); form.append('claim_id', number.value);
+    form.append('policy_number', policy.value); form.append('claim_id', number.value); form.append('network', network.value); form.append('claim_type', type.value);
     files.forEach(x => form.append('files', x.file));
     try { const made = await api('/claims', form); go(`#/claim/${made.number}`); }
     catch (error) { problem.textContent = error.message; draw(); }

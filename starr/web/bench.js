@@ -1,12 +1,13 @@
 // The dark side of the desk: the real pages of the claim as sheets of paper in 3D.
 // Sheets move only when they show something: how many pages there are, or where a number came from.
 import { h, calm } from './lib.js';
+import { visiting } from './divider.js';
 
 const BASE = 1000; // width of a sheet before scaling, so a page stays sharp when it is read
 const $ = s => document.querySelector(s);
 const root = $('#bench'), stage = $('#bench .stage'), world = $('#bench .world');
 const thread = $('#thread');
-let sheets = [], mode = 'stack', open = null, view = { x: 0, y: 0, k: 1 }, lifted = null, anchor = null, until = 0;
+let sheets = [], mode = 'stack', open = null, view = { x: 0, y: 0, k: 1 }, lifted = null, anchor = null, until = 0, last = null, shownDays = null;
 
 export const bench = { set, stack, read, lift, link, zoom, top, foot, bars, get mode() { return mode; }, get open() { return open; }, onpick: null };
 
@@ -22,7 +23,7 @@ function place(s, { x = 0, y = 0, z = 0, rx = 0, rz = 0, k = 1, o = 1 }) {
 // sheets: [{key, label, ratio, img (promise of a url), full (function), draw (element)}]
 function set(list, { enter = true } = {}) {
   const old = new Map(sheets.map(s => [s.key, s]));
-  open = null; lifted = null; link(null);
+  open = null; lifted = null; shownDays = null; link(null);
   sheets = list.map(item => {
     const known = old.get(item.key);
     if (known) { old.delete(item.key); known.el.classList.toggle('now', !!item.now); return Object.assign(known, item, { el: known.el }); }
@@ -65,6 +66,7 @@ function spot(s, i) {
 }
 
 function stack() {
+  visiting(false);
   mode = 'stack'; open = null; root.dataset.mode = 'stack';
   link(null);
   sheets.forEach((s, i) => {
@@ -81,6 +83,8 @@ function lift(key) { if (mode === 'stack' && lifted !== key) { lifted = key; she
 function read(key, box, size, { quick = false, row = false, tilt = 0 } = {}) {
   const s = sheets.find(x => x.key === key);
   if (!s) return;
+  visiting(true);
+  last = [key, box, size, { row, tilt }];
   world.style.transform = '';
   mode = 'read'; open = key; root.dataset.mode = 'read';
   if (s.full) { const job = s.full(); s.full = null; load(s, job); }
@@ -167,12 +171,18 @@ function draw() {
   thread.classList.add('on');
 }
 $('#desk').addEventListener('scroll', draw, { passive: true });
-addEventListener('resize', () => { if (mode === 'stack') stack(); else draw(); });
+new ResizeObserver(() => { // the window or the edge moved
+  if (!stage.clientWidth) return;
+  if (shownDays) bars(shownDays);
+  else if (mode === 'stack') sheets.forEach((s, i) => place(s, spot(s, i)));
+  else if (last) { const a = anchor; read(last[0], last[1], last[2], { ...last[3], quick: true }); link(a); }
+}).observe(stage);
 document.addEventListener('visibilitychange', () => { if (document.hidden) document.getAnimations().forEach(a => { try { a.finish(); } catch { /* endless animations cannot finish */ } }); });
 
 // ---------- blocks of paper, one for each day ----------
 function bars(days) {
   set([], { enter: false });
+  shownDays = days;
   const H = stage.clientHeight, W = stage.clientWidth, n = days.length, w = Math.min(W * 0.72, H * 0.9) / n, most = Math.max(1, ...days.map(d => d.value));
   days.forEach((d, i) => {
     const tall = Math.max(3, d.value / most * H * 0.42);

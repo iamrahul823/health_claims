@@ -5,6 +5,8 @@
     "FAMILY": {"room_limit": {"rupees": {"normal": 6000, "icu": 12000}}, "copays": []},
     "SENIOR": {"room_limit": {"rupees": {"normal": 5000, "icu": 10000}}, "copays": [{"percent": 20, "clause": "6.1", "when": {}}]}
   },
+  "documents": {"clause": "7.1", "always": ["bill", "discharge", "prescription", "id"], "when_tests_are_billed": ["lab"]},
+  "claim_types": {"hospitalisation": "Hospital stay"},
   "waits": [
     {"clause": "3.2", "months": 24, "for": ["cataract", "inguinal hernia", "knee replacement", "hysterectomy", "kidney stones"]},
     {"clause": "3.1", "days": 30, "for": "any illness", "not_for": ["accident"]}

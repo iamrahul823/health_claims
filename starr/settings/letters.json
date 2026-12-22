@@ -1,0 +1,63 @@
+{
+  "about": "Every sentence of the letters, in English (en) and Hindi (hi). No AI writes a letter. 'when' finds the warning that a request answers, and 'flag' the fraud check. A request never tells the reader what we suspect, and never names another claim.",
+  "words": {
+    "desk": {"en": "Claims desk, Starr Health", "hi": "दावा विभाग, स्टार हेल्थ"},
+    "date": {"en": "Date", "hi": "दिनांक"}, "claim": {"en": "Claim number", "hi": "दावा संख्या"}, "policy": {"en": "Policy number", "hi": "पॉलिसी संख्या"},
+    "patient": {"en": "Patient", "hi": "मरीज़"}, "hospital": {"en": "Hospital", "hi": "अस्पताल"}, "stay": {"en": "Stay", "hi": "भर्ती की अवधि"}, "to": {"en": "{a} to {b}", "hi": "{a} से {b} तक"},
+    "reference": {"en": "Reference", "hi": "संदर्भ संख्या"},
+    "item": {"en": "Item", "hi": "मद"}, "billed": {"en": "Billed", "hi": "बिल राशि"}, "payable": {"en": "Payable", "hi": "देय राशि"}, "reason": {"en": "Reason", "hi": "कारण"},
+    "whole": {"en": "On the whole claim", "hi": "पूरे दावे पर"}, "total": {"en": "Total", "hi": "कुल"}, "other": {"en": "Other items, payable in full", "hi": "अन्य मदें, पूरी राशि देय"},
+    "clause": {"en": "Clause {n} of your policy", "hi": "आपकी पॉलिसी की धारा {n}"}, "greeting": {"en": "Dear {name},", "hi": "प्रिय {name},"}, "customer": {"en": "customer", "hi": "ग्राहक"}, "close": {"en": "Regards,", "hi": "सादर,"}
+  },
+  "titles": {
+    "query": {"en": "We need something from you to complete your claim", "hi": "आपका दावा पूरा करने के लिए हमें कुछ जानकारी चाहिए"},
+    "approve": {"en": "Your claim is approved", "hi": "आपका दावा स्वीकृत हो गया है"},
+    "partial": {"en": "Your claim is approved in part", "hi": "आपका दावा आंशिक रूप से स्वीकृत हुआ है"},
+    "reject": {"en": "Your claim cannot be paid", "hi": "आपके दावे का भुगतान नहीं किया जा सकता"}
+  },
+  "text": {
+    "query_start": {"en": "We have checked the papers of this claim. Before we can decide, please send us:", "hi": "हमने इस दावे के कागज़ात देखे हैं। निर्णय लेने से पहले कृपया हमें यह भेजें:"},
+    "query_end": {"en": "Your claim is not rejected. It stays open, and we continue as soon as your answer arrives. Please write the claim number on everything you send.", "hi": "आपका दावा अस्वीकृत नहीं हुआ है। यह खुला है, और आपका उत्तर मिलते ही हम आगे की कार्रवाई करेंगे। कृपया भेजे जाने वाले हर कागज़ पर दावा संख्या लिखें।"},
+    "approve": {"en": "We will pay {pay} for this claim. The bill was {billed}.", "hi": "इस दावे के लिए हम {pay} का भुगतान करेंगे। बिल {billed} का था।"},
+    "partial": {"en": "We will pay {pay} of the bill of {billed}. The table shows what was not paid and why.", "hi": "{billed} के बिल में से हम {pay} का भुगतान करेंगे। तालिका में बताया गया है कि कौन-सी राशि नहीं दी गई और क्यों।"},
+    "reject": {"en": "We cannot pay the bill of {billed}. The reason is given below, with the words of your policy.", "hi": "हम {billed} के बिल का भुगतान नहीं कर सकते। कारण आपकी पॉलिसी के शब्दों के साथ नीचे दिया गया है।"},
+    "changed": {"en": "Our claims officer checked the claim and set the amount to {pay}.", "hi": "हमारे दावा अधिकारी ने दावे की जाँच करके राशि {pay} तय की है।"},
+    "wording": {"en": "The words of your policy:", "hi": "आपकी पॉलिसी के शब्द (मूल अंग्रेज़ी में):"},
+    "complain": {"en": "If you do not agree, write to our grievance officer first. If you get no answer within 30 days, or if you do not agree with the answer, you can go to the Insurance Ombudsman free of charge (www.cioins.co.in).", "hi": "यदि आप सहमत नहीं हैं, तो पहले हमारे शिकायत अधिकारी को लिखें। यदि 30 दिनों में उत्तर न मिले, या आप उत्तर से सहमत न हों, तो आप बीमा लोकपाल के पास निःशुल्क जा सकते हैं (www.cioins.co.in)।"}
+  },
+  "documents": {
+    "bill": {"en": "The final hospital bill, with every item and the total", "hi": "अस्पताल का अंतिम बिल, जिसमें हर मद और कुल राशि हो"},
+    "discharge": {"en": "The discharge summary, signed by the hospital", "hi": "अस्पताल द्वारा हस्ताक्षरित डिस्चार्ज समरी"},
+    "prescription": {"en": "The doctor's prescription", "hi": "डॉक्टर का पर्चा"},
+    "id": {"en": "The member ID card of the patient", "hi": "मरीज़ का सदस्य पहचान पत्र"},
+    "lab": {"en": "The reports of the tests on the bill", "hi": "बिल में दी गई जाँचों की रिपोर्ट"}
+  },
+  "pages": {"bill": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "bill_continued": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "discharge": {"en": "the discharge summary", "hi": "डिस्चार्ज समरी"},
+    "prescription": {"en": "the prescription", "hi": "डॉक्टर के पर्चे"}, "id": {"en": "the member ID card", "hi": "सदस्य पहचान पत्र"}, "lab": {"en": "the test report", "hi": "जाँच रिपोर्ट"}, "other": {"en": "one of your pages", "hi": "आपके एक पृष्ठ"}},
+  "asks": [
+    {"id": "total", "flag": "total_mismatch", "en": "A corrected final bill. The items and the total on the bill do not agree. If the bill is right, please ask the hospital to explain it in writing", "hi": "सही किया हुआ अंतिम बिल। बिल की मदें और कुल राशि आपस में मेल नहीं खातीं। यदि बिल सही है, तो कृपया अस्पताल से लिखित स्पष्टीकरण लें"},
+    {"id": "dates", "flag": "impossible_dates", "en": "A letter or a corrected discharge summary from the hospital with the right dates of admission and discharge. The dates on the papers do not agree", "hi": "भर्ती और डिस्चार्ज की सही तारीखों के साथ अस्पताल का पत्र या सही की हुई डिस्चार्ज समरी। कागज़ात की तारीखें आपस में मेल नहीं खातीं"},
+    {"id": "person", "flag": "name_age_mismatch", "en": "A copy of an identity document of the patient with name and date of birth. The patient's details are not the same on all papers", "hi": "मरीज़ के नाम और जन्मतिथि वाले पहचान पत्र की प्रति। सभी कागज़ात पर मरीज़ का विवरण एक जैसा नहीं है"},
+    {"id": "original", "flag": "duplicate_bill", "en": "The original bill and the payment receipt, and a written statement whether this bill was sent to us or to another insurer before", "hi": "मूल बिल और भुगतान की रसीद, और लिखित रूप में यह जानकारी कि क्या यह बिल पहले हमें या किसी अन्य बीमा कंपनी को भेजा गया था"},
+    {"id": "file", "when": "^File (?P<name>.+?) could not be used", "en": "The file \"{name}\" again. We could not open it", "hi": "फ़ाइल \"{name}\" दोबारा। हम इसे खोल नहीं सके"},
+    {"id": "copy", "when": "^(?:Page |No text was found on page )?(?P<page>[\\w.\\-]+?)(?: could not be read|: two readings|: the .* cannot be read|$)", "en": "A clear copy of {page}. We could not read all of it", "hi": "{page} की साफ़ प्रति। हम इसे पूरा नहीं पढ़ सके"},
+    {"id": "copy", "when": "^The printed total on page (?P<page>[\\w.\\-]+) was not found", "en": "A clear copy of {page}. We could not read all of it", "hi": "{page} की साफ़ प्रति। हम इसे पूरा नहीं पढ़ सके"},
+    {"id": "item", "when": "^Check the bill line '(?P<name>.+)' \\((?P<amount>[^)]+)\\)", "en": "An explanation from the hospital of the bill item \"{name}\" ({amount})", "hi": "बिल की मद \"{name}\" ({amount}) के बारे में अस्पताल का स्पष्टीकरण"},
+    {"id": "bills", "when": "^The claim has \\d+ different bills", "en": "A confirmation from the hospital which bill is the final one, or that all bills belong to this stay", "hi": "अस्पताल की पुष्टि कि कौन-सा बिल अंतिम है, या सभी बिल इसी भर्ती के हैं"},
+    {"id": "room", "when": "^(?:The room rate or the number of room days is missing|Room rent is |The bill has an ICU line)", "en": "A letter from the hospital with the type of room, the rent for each day and the number of days", "hi": "अस्पताल का पत्र जिसमें कमरे का प्रकार, प्रतिदिन का किराया और दिनों की संख्या हो"},
+    {"id": "stay", "when": "^(?:The admission date is missing|The discharge date is before)", "en": "The dates of admission and discharge, confirmed by the hospital", "hi": "अस्पताल द्वारा प्रमाणित भर्ती और डिस्चार्ज की तारीखें"},
+    {"id": "disease", "when": "^(?:The diagnosis is missing|The disease '|'.*' does not say which|The code \\w+ and the name|The operation '|'.*' is mentioned as old)", "en": "A note from the treating doctor with the exact diagnosis and the treatment given", "hi": "इलाज करने वाले डॉक्टर का नोट जिसमें सही बीमारी और किया गया इलाज लिखा हो"},
+    {"id": "eyes", "when": "^Both eyes are mentioned", "en": "A note from the hospital: which eye was operated on, and on which date", "hi": "अस्पताल का नोट: किस आँख का ऑपरेशन हुआ और किस तारीख को"}
+  ],
+  "clauses": {
+    "1.3": {"en": "More than the sum insured", "hi": "बीमा राशि से अधिक"},
+    "3.1": {"en": "Illness in the first 30 days of the policy", "hi": "पॉलिसी के पहले 30 दिनों में हुई बीमारी"},
+    "3.2": {"en": "This treatment is covered only after 24 months", "hi": "यह इलाज 24 महीने बाद ही कवर होता है"},
+    "4.1": {"en": "Room rent above the daily limit", "hi": "कमरे का किराया दैनिक सीमा से अधिक"},
+    "4.2": {"en": "Reduced in the same proportion as the room rent", "hi": "कमरे के किराए के अनुपात में कटौती"},
+    "4.3": {"en": "Limit for cataract surgery", "hi": "मोतियाबिंद ऑपरेशन की सीमा"},
+    "5.1": {"en": "This item is not covered", "hi": "यह मद कवर नहीं है"},
+    "5.2": {"en": "This treatment is excluded", "hi": "यह इलाज पॉलिसी में शामिल नहीं है"},
+    "6.1": {"en": "Your share of the cost (co-payment)", "hi": "खर्च में आपका हिस्सा (सह-भुगतान)"}
+  }
+}

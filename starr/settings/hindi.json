@@ -1,0 +1,19 @@
+{
+  "about": "Hindi words on claim pages and the English words our page reader knows. The officer always checks a Hindi page.",
+  "labels": {
+    "मरीज का नाम": "Patient name", "मरीज़ का नाम": "Patient name", "रोगी का नाम": "Patient name", "बीमित का नाम": "Patient name", "नाम": "Name", "मरीज": "Patient", "मरीज़": "Patient", "रोगी": "Patient",
+    "उम्र / लिंग": "Age / Sex", "आयु / लिंग": "Age / Sex", "उम्र": "Age", "आयु": "Age", "लिंग": "Sex", "जन्म तिथि": "Date of birth", "जन्मतिथि": "Date of birth",
+    "पॉलिसी नंबर": "Policy No", "पॉलिसी संख्या": "Policy No", "पॉलिसी क्रमांक": "Policy No", "पॉलिसी नं": "Policy No",
+    "भर्ती की तारीख": "Date of admission", "भर्ती की तिथि": "Date of admission", "भर्ती दिनांक": "Date of admission", "भर्ती तिथि": "Date of admission", "प्रवेश तिथि": "Date of admission", "भर्ती": "Admitted",
+    "छुट्टी की तारीख": "Date of discharge", "छुट्टी की तिथि": "Date of discharge", "छुट्टी दिनांक": "Date of discharge", "डिस्चार्ज दिनांक": "Date of discharge", "डिस्चार्ज की तारीख": "Date of discharge", "छुट्टी": "Discharged", "डिस्चार्ज": "Discharged",
+    "निदान": "Diagnosis", "बीमारी": "Diagnosis", "रोग": "Diagnosis", "इलाज": "Procedure", "उपचार": "Procedure", "ऑपरेशन": "Procedure", "डॉक्टर": "Doctor", "चिकित्सक": "Doctor",
+    "बिल नंबर": "Bill No", "बिल संख्या": "Bill No", "बिल क्रमांक": "Bill No", "बिल नं": "Bill No", "बिल दिनांक": "Bill Date", "बिल की तारीख": "Bill Date", "दिनांक": "Date", "तारीख": "Date", "तिथि": "Date", "कमरा": "Room", "दवा": "Rx", "दवाई": "Rx"
+  },
+  "headings": {"छुट्टी पत्र": "Discharge summary", "छुट्टी का सारांश": "Discharge summary", "डिस्चार्ज सारांश": "Discharge summary", "डिस्चार्ज समरी": "Discharge summary", "अस्पताल का बिल": "Hospital bill", "अस्पताल बिल": "Hospital bill", "अंतिम बिल": "Final bill", "विवरण राशि": "Particulars Amount", "मद राशि": "Particulars Amount", "मद": "Particulars", "विवरण": "Particulars", "राशि": "Amount"},
+  "items": {
+    "कमरा किराया": "Room rent", "कमरे का किराया": "Room rent", "नर्सिंग शुल्क": "Nursing charges", "नर्सिंग": "Nursing charges", "डॉक्टर शुल्क": "Doctor fees", "डॉक्टर विजिट शुल्क": "Doctor visit charges", "डॉक्टर फीस": "Doctor fees", "सर्जन फीस": "Surgeon fees", "सर्जन शुल्क": "Surgeon fees",
+    "दवाइयाँ": "Medicines", "दवाइयां": "Medicines", "दवाएँ": "Medicines", "फार्मेसी": "Pharmacy", "जाँच": "Investigations", "जांच": "Investigations", "दस्ताने": "Gloves", "टेलीफोन शुल्क": "Telephone charges", "कुल": "Total", "कुल राशि": "Total", "कुल योग": "Total", "योग": "Total"
+  },
+  "words": {"अस्पताल": "Hospital", "हॉस्पिटल": "Hospital", "नर्सिंग होम": "Nursing Home", "केंद्र": "Centre", "क्लिनिक": "Clinic", "वर्ष": "years", "साल": "years", "पुरुष": "Male", "महिला": "Female", "स्त्री": "Female", "प्रतिदिन": "/day", "दिन": "days", "रु": "Rs", "रुपये": "Rs", "डॉ": "Dr"},
+  "diseases": {"टाइफाइड बुखार": "Typhoid fever", "टाइफाइड": "Typhoid fever", "डेंगू बुखार": "Dengue fever", "डेंगू": "Dengue fever", "मलेरिया": "Malaria", "निमोनिया": "Pneumonia", "न्यूमोनिया": "Pneumonia", "मोतियाबिंद": "Cataract", "मोतियाबिन्द": "Cataract", "पथरी": "Kidney stones", "गुर्दे की पथरी": "Kidney stones", "हर्निया": "Hernia", "हड्डी टूटना": "Fracture", "अपेंडिसाइटिस": "Appendicitis", "दस्त": "Gastroenteritis"}
+}

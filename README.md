@@ -18,8 +18,12 @@ This is work in progress. An officer can upload a claim, check every number agai
 | Queue, retries, audit trail (`starr/pipeline.py`, `starr/store.py`) | Built |
 | Test API (`starr/api.py`) | Built |
 | Officer screen (`starr/web/`, `starr/officer.py`) | Built. Claim list, upload, review, decision, turnaround and audit trail |
+| Corrections (`starr/corrections.py`) | Built. An officer corrects a value that was read wrongly, and the claim is calculated again at once |
+| Letters (`starr/letters.py`) | Built. Query and decision letters in English and Hindi, from fixed sentences |
 | Login and roles (`starr/auth.py`) | Built. Officer and supervisor |
-| AI explanations of clauses, handwritten Hindi, public server | Not built yet |
+| Assistant (`starr/assistant.py`) | Built. Answers questions about one claim and explains clauses, in English or Hindi |
+| Hindi pages (`starr/handwriting.py`) | Built. Tested on typed Hindi pages. Real handwritten forms are not tested yet |
+| Public server | Not built yet |
 
 ## How an amount is calculated
 
@@ -33,16 +37,18 @@ One value there is our assumption, because the policy does not give it. A claim 
 
 | Flag | Raised when |
 |---|---|
-| `duplicate_bill` | The bill number is already in an earlier claim, at least 80% of the amounts match an earlier bill from the same hospital, or the same patient was already in hospital on those days |
-| `impossible_dates` | Discharge before admission, room days that do not fit the dates, a future date, admission before the policy started, or pages that disagree on the dates |
-| `total_mismatch` | The lines do not add up to the printed total, or two copies of a bill differ |
+| `duplicate_bill` | The bill number is already in an earlier claim, at least 80% of the amounts match an earlier bill from the same hospital, a short bill of the same person and days is equal, or the same patient was already in hospital on those days |
+| `impossible_dates` | Discharge before admission, a day that does not exist, room days that do not fit the dates, a bill from before the admission, a future date, admission before the policy started, or pages that disagree on the dates |
+| `total_mismatch` | The lines do not add up to the last printed total, the room rent is not rate times days, or two copies of a bill differ |
 | `name_age_mismatch` | Another name, age, sex, date of birth or policy number on any page |
 
-A red signal makes the claim a `query`. Small differences, such as one misread letter in a name, are notes for the officer.
+A red signal makes the claim a `query`. Small differences, such as one misread letter in a name, are notes for the officer. So is a bill that does not fit the treatment, for example a surgeon fee when the discharge summary names no operation.
+
+When the printed total cannot be found, even in a second reading, the claim is a `query`, because the lines cannot be checked.
 
 ## The officer screen
 
-The scanned pages lie on the left, the numbers on the right. Choose a number, and its page comes forward with the exact place marked. Each deduction shows its clause, quoted from the policy PDF.
+The scanned pages lie on the left, the numbers on the right. Choose a number, and its page comes forward with the exact place marked. The pages side can be made narrower or hidden (key H). It opens again by itself when a number is chosen. Each deduction shows its clause, quoted from the policy PDF.
 
 - The officer must tick every warning before deciding, and must give a reason to change a proposal.
 - An officer can only recommend a rejection. A supervisor confirms it, and only then does it go to the core system.
@@ -50,6 +56,39 @@ The scanned pages lie on the left, the numbers on the right. Choose a number, an
 - Turnaround shows how long claims take. The audit trail is for supervisors.
 
 It is plain HTML, CSS and JavaScript, with no framework and no files from other sites. Animations stop when the computer asks for reduced motion.
+
+### When a page was read wrongly
+
+"Correct" beside a value opens the page at that place. The officer writes what the paper shows and why, and the claim is calculated again without reading anything twice. The old value, the new value, the reason and the name stay in the history.
+
+A correction could also hide a real problem. So when it removes a fraud warning or raises the amount, a supervisor must confirm the payment.
+
+### After a query
+
+The Letter tab makes the letter. It asks for the papers that clause 7.1 of the policy names and for what the warnings need, in plain words. It never says what we suspect and never names another claim. A decision letter shows every cut with its clause and says how to complain. No AI writes any of it: all sentences are in `starr/settings/letters.json`. The site prints or copies the letter and does not send it.
+
+When the hospital answers, "Add the reply" puts the new pages into the same claim. Only the new pages are read, corrections stay, and all checks run again.
+
+Every result stores which version of the rules made it, with a fingerprint of the rules file.
+
+## The assistant
+
+An officer can ask about one claim, or choose "Explain this for this claim" beside a clause. Qwen3-VL-4B runs on our own server, so no claim data leaves it. It cannot change an amount or a decision.
+
+A language model can sound sure and be wrong. In a first test it said the policy covers dental implants and named a section that does not say so. So the model never writes a quote. It gives an answer and the numbers of the lines it used, and ordinary code then:
+
+- shows the real text of those lines, and the place on the page
+- holds the answer back when it contains a number that is not in the claim
+- holds the answer back when it calls an amount payable and our calculation does not
+- shows the closest lines when the model finds nothing
+
+It can still draw a wrong conclusion from a real line, so the lines are always shown.
+
+## Hindi and difficult handwriting
+
+PaddleOCR reads every page first. When its average confidence is below 0.85, IndicOCR reads the page, or PaddleOCR-VL when the page is not Hindi. Ordinary code translates the labels, item names and common diseases, and compares names by their consonants, so "गीता मेनन" matches "Geeta Menon".
+
+The officer must compare every such page with the paper. A problem that is seen only on such a page makes the claim a `query`, and never a fraud flag.
 
 ## Security
 
@@ -105,6 +144,6 @@ python -m unittest -v
 
 The tests use a pretend reader and a pretend core system. They need `requirements.txt`, but not the reading model or the internet.
 
-On 22 December 2026, all 60 sample claims went through the test API with the real reading model and the SOAP sandbox. The 20 official claims were right on decision, amount and all five fields. Half of the claims took 7 seconds or less and the slowest took 16.3, with a GTX 1650 graphics card.
+On 22 December 2026, all 60 sample claims went through the test API with the real reading model and the SOAP sandbox. The 20 official claims were right on decision, amount and all five fields. Half of the claims took 7 seconds or less and the slowest took 16.3, with a GTX 1650 graphics card. After the later changes on the same day the results were equal, with a middle time of 10.5 seconds while the laptop also did other work.
 
 The gold set test needs the challenge claims pack in `dataset/`, with `gold_set_20.json` directly inside. The two fraud tests on the 60 sample claims need page data made from the pack. Without these files those tests are skipped and the others still run. `tests/data/claims_60.json` holds the claim details we read from the pack.

@@ -3,11 +3,12 @@
 A file or page that cannot be read becomes a problem for the officer. It never becomes a fraud flag.
 """
 import json
+import re
 import statistics
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -18,10 +19,12 @@ from starr import fraud
 from starr.core_system import CoreError, PolicyNotFound
 from starr.files import MAX_PAGES, FileProblem, download, file_name, to_images
 from starr.fraud import ClaimPages, Member, Page
-from starr.pages import PageRead, join_bills, read_page
+from starr.handwriting import Handwriting, unsure
+from starr.local_model import CARD
+from starr.pages import Line, PageRead, date_parts, join_bills, read_page
 from starr.reader import ReaderError
-from starr.rules import BillLine, Claim, calculate, rupees
-from starr.store import MAX_ATTEMPTS, Store
+from starr.rules import SETTINGS as RULES, VERSIONS, BillLine, Claim, calculate, rupees
+from starr.store import MAX_ATTEMPTS, Store, now
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
 MAX_CLAIM_BYTES = 300_000_000
@@ -34,6 +37,11 @@ def is_upright(words) -> bool:
         return True
     tall = [w for w in words if abs(w["box"][2][1] - w["box"][0][1]) > 1.5 * abs(w["box"][1][0] - w["box"][0][0]) and len(w["text"]) > 3]
     return len(tall) < len(words) / 2 and statistics.mean(w["score"] for w in words) > 0.7
+
+
+def is_wide(words) -> bool:
+    """The rows run from left to right, also when the letters are not known."""
+    return sum(abs(w["box"][1][0] - w["box"][0][0]) >= abs(w["box"][2][1] - w["box"][0][1]) for w in words) > len(words) / 2
 
 
 def read_upright(reader, image: Path) -> list[dict]:
@@ -70,7 +78,19 @@ def total_of(page: Page) -> Decimal:
     return sum((a for _, a in page.lines), Decimal(0))
 
 
-def settle(first: PageRead, second: PageRead, problems: list[str], notes: list[str]) -> PageRead:
+@dataclass
+class Trouble:
+    """Something that could not be read. It makes the claim a query until new pages come or an officer corrects that field."""
+    text: str
+    page: str = ""
+    field: str = ""
+
+
+def no_total(read: PageRead) -> bool:
+    return read.page.kind == "bill" and bool(read.lines) and read.page.printed_total is None
+
+
+def settle(first: PageRead, second: PageRead, problems: list[Trouble], notes: list[str]) -> PageRead:
     """Compare two readings of one page. A value that changes between readings is not used as proof."""
     a, b = first.page, second.page
     changes = {}
@@ -80,14 +100,59 @@ def settle(first: PageRead, second: PageRead, problems: list[str], notes: list[s
             first = replace(first, lines=second.lines)
             changes.update(lines=b.lines, printed_total=b.printed_total)
         elif [x for _, x in a.lines] != [x for _, x in b.lines] or a.printed_total != b.printed_total:
-            problems.append(f"{a.file}: two readings of the bill give different amounts. Look at the page")
+            problems.append(Trouble(f"{a.file}: two readings of the bill give different amounts. Look at the page", a.file, "printed_total"))
             changes.update(printed_total=None)
+    bad = dict(a.bad_dates)
+    for name, text in a.bad_dates.items():
+        what = name.replace("_", " ")
+        if getattr(b, name):
+            notes.append(f"{a.file}: the {what} '{text}' was read again as {getattr(b, name)}, and that was used")
+            changes[name] = getattr(b, name)
+            del bad[name]
+        elif date_parts(b.bad_dates.get(name)) != date_parts(text):
+            problems.append(Trouble(f"{a.file}: the {what} cannot be read with certainty. Look at the page", a.file, name))
+            del bad[name]
+    if bad != a.bad_dates:
+        changes["bad_dates"] = bad
     for name in ("admission", "discharge", "page_date", "room_days", "room_rate"):
         x, y = getattr(a, name), getattr(b, name)
         if x is not None and y is not None and x != y:
-            problems.append(f"{a.file}: two readings of the {name.replace('_', ' ')} differ: {x} and {y}. Look at the page")
+            problems.append(Trouble(f"{a.file}: two readings of the {name.replace('_', ' ')} differ: {x} and {y}. Look at the page", a.file, name))
             changes[name] = None
     return replace(first, page=replace(a, **changes)) if changes else first
+
+
+def sound(name: str) -> list[str]:
+    """The consonants of each word. Hindi vowels have many English spellings: Gita, Geeta. Consonants have few."""
+    out = []
+    for word in re.findall(r"[a-z]+", name.lower()):
+        word = re.sub(r"(?<=[bcdgjkpstz])h", "", word).replace("w", "v").replace("ck", "k").replace("q", "k").replace("x", "ks").replace("z", "j")
+        out.append(re.sub(r"(.)\1+", r"\1", word[0] + re.sub(r"[aeiouyh]", "", word[1:])))
+    return sorted(out)
+
+
+def hindi_name(read: PageRead, member: Member, notes) -> PageRead:
+    """A name in Hindi letters has more than one spelling in English. A small difference is the same name, a large one goes to the officer."""
+    name = read.page.patient
+    if not name or not member.name:
+        return read
+    if sound(name) != sound(member.name):
+        notes.append(f"The Hindi name on page {read.page.file} sounds like '{name}'. The policy is for '{member.name}'. Compare them")
+        return replace(read, page=replace(read.page, patient=None))
+    return replace(read, page=replace(read.page, patient=member.name))
+
+
+def by_hand_is_no_proof(signals, by_hand: dict, problems) -> list:
+    """Handwriting is often read wrongly. A problem seen only there makes the claim a query, and never a fraud flag."""
+    out = []
+    for s in signals:
+        if s.level == "red" and s.flag != "duplicate_bill" and any(f in by_hand for f in s.files):
+            text = f"{s.message}. This was read from handwriting. Look at the page"
+            if text not in problems:
+                problems.append(text)
+            s = replace(s, level="amber")
+        out.append(s)
+    return out
 
 
 # ---------- putting the pages together ----------
@@ -103,20 +168,22 @@ def member_of(policy: dict | None, number: str, reads: list[PageRead]) -> Member
     return Member(first(p.patient for p in pages) or "", first(p.date_of_birth for p in pages), first(p.sex for p in pages), number, date.min)
 
 
-def build_claim(policy: dict | None, network, reads: list[PageRead], flags: list[str], problems: list[str]) -> Claim:
+def build_claim(policy: dict | None, facts: dict, reads: list[PageRead], flags: list[str], problems: list[str]) -> Claim:
     bills = [r for r in reads if r.page.kind == "bill" and r.lines]
     summaries = [r for r in reads if r.page.kind == "discharge"]
     bill = bills[0] if bills else PageRead(Page("", "bill"))
     numbers = {fraud.code(r.page.bill_no) for r in bills} - {""}
     if len(numbers) > 1:
         problems = problems + [f"The claim has {len(numbers)} different bills. Only bill {bill.page.bill_no} was calculated"]
+    elif any(fraud.different_bills(bill.page, r.page) for r in bills[1:]):
+        problems = problems + [f"The claim has {len(bills)} different bills. Only the first one was calculated"]
     medical = first(r for r in summaries + bills + reads if r.diagnosis) or PageRead(Page("", ""))
     admission = first(r.page.admission for r in [bill] + summaries)
     discharge = first(r.page.discharge for r in summaries + [bill])
     p, policy = bill.page, policy or {}
     return Claim(plan=policy.get("plan"), sum_insured=policy.get("sum_insured"), date_of_birth=policy.get("date_of_birth"), policy_start=policy.get("policy_start"),
                  admission=admission, discharge=discharge, diagnosis=medical.diagnosis, icd=medical.icd, procedure=medical.procedure,
-                 room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=network, fraud_flags=flags, problems=problems,
+                 room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=facts["network"], claim_type=facts["claim_type"], fraud_flags=flags, problems=problems,
                  lines=[BillLine(l.label, l.amount, l.page) for l in bill.lines])
 
 
@@ -143,19 +210,66 @@ def to_evidence(c: ClaimPages) -> dict:
     return asdict(c)
 
 
-def from_evidence(d: dict) -> ClaimPages:
-    day = lambda t: date.fromisoformat(t) if t else None
+def day(text) -> date | None:
+    return date.fromisoformat(text) if text else None
+
+
+def page_from(p: dict) -> Page:
     money = lambda t: Decimal(t) if t is not None else None
+    return Page(**(p | {k: day(p[k]) for k in ("date_of_birth", "admission", "discharge", "page_date")}
+                   | {k: money(p[k]) for k in ("room_rate", "printed_total")} | {"lines": [(l, Decimal(a)) for l, a in p["lines"]]}))
+
+
+def from_evidence(d: dict) -> ClaimPages:
     m = d["member"]
-    pages = [Page(**(p | {k: day(p[k]) for k in ("date_of_birth", "admission", "discharge", "page_date")}
-                     | {k: money(p[k]) for k in ("room_rate", "printed_total")} | {"lines": [(l, Decimal(a)) for l, a in p["lines"]]})) for p in d["pages"]]
-    return ClaimPages(d["claim_id"], Member(**(m | {k: day(m[k]) for k in ("date_of_birth", "policy_start")})), pages)
+    return ClaimPages(d["claim_id"], Member(**(m | {k: day(m[k]) for k in ("date_of_birth", "policy_start")})), [page_from(p) for p in d["pages"]])
+
+
+# ---------- pages that were read before ----------
+
+@dataclass
+class Work:
+    """Everything that was read for one claim. A correction and a hospital's reply start from here, so nothing is read twice."""
+    reads: list[PageRead]
+    by_hand: dict[str, str]      # page -> 'hindi' or 'handwriting'
+    second: dict[str, Page]      # the second reading of a doubtful page
+    problems: list[Trouble]
+    notes: list[str]
+    facts: dict                  # what no page shows: network hospital and claim type
+    corrections: list[dict]
+    first: dict | None = None    # the proposal before any correction
+
+
+def page_out(r: PageRead, by_hand="") -> dict:
+    return {"file": r.page.file, "kind": r.page.kind, "fields": {k: v for k, v in asdict(r.page).items() if k not in ("file", "kind", "lines")}
+            | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes, "is_icu": r.is_icu, "by_hand": by_hand}
+
+
+def work_from(result: dict) -> Work:
+    """The opposite of what 'judge' saves."""
+    reads, saved = [], result["work"]
+    for p in result["pages"]:
+        lines = [Line(l["label"], Decimal(l["amount"]), l["page"], l["box"]) for l in p["lines"]]
+        fields = {k: v for k, v in p["fields"].items() if k not in ("diagnosis", "icd")}
+        page = page_from(fields | {"file": p["file"], "kind": p["kind"], "lines": [(l.label, l.amount) for l in lines] if p["kind"] == "bill" else []})
+        reads.append(PageRead(page, p["fields"]["diagnosis"], p["fields"]["icd"], p["fields"]["procedure"] or "", p["is_icu"], lines, p["boxes"]))
+    return Work(reads, {p["file"]: p["by_hand"] for p in result["pages"] if p["by_hand"]}, {k: page_from(p) for k, p in saved["second"].items()},
+                [Trouble(**x) for x in saved["problems"]], saved["notes"], saved["facts"], saved["corrections"], saved["first"])
+
+
+def missing_documents(reads: list[PageRead]) -> list[dict]:
+    """The policy (clause 7.1) lists what must be sent. A missing page does not change the decision: the officer can ask for it."""
+    rule, kinds = RULES["documents"], {r.page.kind for r in reads}
+    tests = any("diagnostic" in l.label.lower() or "investigation" in l.label.lower() or "laborator" in l.label.lower() for r in reads for l in r.lines)
+    out = [{"kind": k, "sure": True} for k in rule["always"] if k not in kinds]
+    return out + [{"kind": k, "sure": False} for k in rule["when_tests_are_billed"] if tests and k not in kinds]
 
 
 # ---------- the pipeline ----------
 
 class Pipeline:
-    def __init__(self, store: Store, reader, core, get=download, today=lambda: datetime.now(INDIA).date()):
+    def __init__(self, store: Store, reader, core, get=download, today=lambda: datetime.now(INDIA).date(), hand=None):
+        self.hand = hand or Handwriting()
         self.store, self.reader, self.core, self.get, self.today = store, reader, core, get, today
         self.wake, self.stopping = threading.Event(), False
 
@@ -167,7 +281,7 @@ class Pipeline:
         except CoreError as error:
             return None, str(error)
 
-    def get_pages(self, claim, request, problems) -> list[Path]:
+    def get_pages(self, claim, request, problems, most=MAX_PAGES) -> list[Path]:
         uploads = self.store.folder / "uploads"
         jobs = [(url, lambda url=url: self.get(url)) for url in request.get("files", [])]
         jobs += [(name.split("/", 1)[1], lambda name=name: (uploads / name).read_bytes()) for name in request.get("uploads", [])]
@@ -187,15 +301,73 @@ class Pipeline:
                         total += len(data)
                         if total > MAX_CLAIM_BYTES:
                             raise FileProblem("the files of this claim are too large together")
-                        images += to_images(data, name, folder, MAX_PAGES - len(images))
+                        images += to_images(data, name, folder, most - len(images))
                     except FileProblem as problem:
-                        problems.append(f"File {name} could not be used: {problem}")
+                        problems.append(Trouble(f"File {name} could not be used: {problem}", field="file"))
                     except OSError:
-                        problems.append(f"File {name} could not be used: it is not on the server")
+                        problems.append(Trouble(f"File {name} could not be used: it is not on the server", field="file"))
         return images
 
+    def read_image(self, image, n, of, claim, notes) -> tuple[list[dict], str]:
+        """The words, and which second program read them: 'hindi', 'handwriting' or ''."""
+        words = self.reader.read(image)
+        if not is_upright(words) and is_wide(words) and unsure(words):  # perhaps Hindi: ask before the page is turned
+            self.store.progress(claim, f"reading page {n} of {of}, handwriting")
+            better, kind = self.hand.read(image, words)
+            if kind == "hindi":
+                return self.hindi_note(image, better, notes), kind
+        words = read_upright(self.reader, image) if not is_upright(words) else words
+        if unsure(words):
+            self.store.progress(claim, f"reading page {n} of {of}, handwriting")
+            better, kind = self.hand.read(image, words)
+            if kind == "hindi":
+                return self.hindi_note(image, better, notes), kind
+            if kind:
+                notes.append(f"Page {image.stem} is hard to read. A second program read the handwriting. Compare it with the page")
+                return better, kind
+            notes.append(f"Page {image.stem} is hard to read. Compare every value with the page")
+        return words, ""
+
+    @staticmethod
+    def hindi_note(image, words, notes):
+        notes.append(f"Page {image.stem} is in Hindi. Compare every value with the page")
+        return words
+
+    def read_new(self, claim, request, work: Work, done) -> tuple[dict[str, Path], dict[str, list]]:
+        """Read the pages that came with this request and add them to the work."""
+        kept = {r.page.file for r in work.reads}
+        folder = self.store.folder / "claims" / str(claim["number"])
+        images = {name: folder / f"{name}.png" for name in kept}
+        words = {}
+        for name in kept:
+            try:
+                words[name] = json.loads((folder / f"{name}.words.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                words[name] = []
+        self.store.progress(claim, "getting the files")
+        new = self.get_pages(claim, request, work.problems, MAX_PAGES - len(kept))
+        done("files")
+        for n, image in enumerate(new, 1):
+            self.store.progress(claim, f"reading page {n} of {len(new)}")
+            try:
+                words[image.stem], kind = self.read_image(image, n, len(new), claim, work.notes)
+                if kind:
+                    work.by_hand[image.stem] = kind
+            except ReaderError as error:
+                work.problems.append(Trouble(f"Page {image.stem} could not be read: {error}", image.stem, "file"))
+                words[image.stem] = []
+            if not words[image.stem]:
+                work.notes.append(f"No text was found on page {image.stem}")
+            image.with_suffix(".words.json").write_text(json.dumps(words[image.stem], ensure_ascii=False), encoding="utf-8")  # for the assistant
+        images |= {i.stem: i for i in new}
+        joined = [r for r in work.reads if r.page.kind == "bill_continued"]  # their lines are in the first page already
+        rest = [(r, words[r.page.file]) for r in work.reads if r.page.kind != "bill_continued"]
+        work.reads = join_bills(rest + [(read_page(i.stem, words[i.stem]), words[i.stem]) for i in new]) + joined
+        done("reading")
+        return images, words
+
     def process(self, claim) -> tuple[dict, dict]:
-        request, problems, notes, seconds = json.loads(claim["request"]), [], [], {}
+        request, seconds = json.loads(claim["request"]), {}
         clock = time.perf_counter()
 
         def done(step):
@@ -203,59 +375,86 @@ class Pipeline:
             seconds[step] = round(time.perf_counter() - clock, 2)
             clock = time.perf_counter()
 
+        if "before" in request:  # new pages for a claim that was read before
+            work = work_from(request["before"])
+            old, work.problems = work.problems, [p for p in work.problems if p.field != "file"]
+            work.notes += [f"Before the reply: {p.text}" for p in old if p.field == "file"]
+        else:
+            work = Work([], {}, {}, [], [], {"network": request.get("network"), "claim_type": request.get("claim_type", "hospitalisation")}, [])
         with ThreadPoolExecutor(1) as pool:
             policy_job = pool.submit(self.get_policy, claim["policy_number"])  # slow, so it runs during the reading
-            self.store.progress(claim, "getting the files")
-            images = self.get_pages(claim, request, problems)
-            done("files")
-            words = {}
-            for n, image in enumerate(images, 1):
-                self.store.progress(claim, f"reading page {n} of {len(images)}")
-                try:
-                    words[image.stem] = read_upright(self.reader, image)
-                except ReaderError as error:
-                    problems.append(f"Page {image.stem} could not be read: {error}")
-                    words[image.stem] = []
-                if not words[image.stem]:
-                    notes.append(f"No text was found on page {image.stem}")
-            reads = join_bills([(read_page(name, w), w) for name, w in words.items()])
-            done("reading")
+            images, words = self.read_new(claim, request, work, done)
             self.store.progress(claim, "waiting for the core system")
             policy, problem = policy_job.result()
-            if problem:
-                problems.append(problem)
             done("core system")
+        return self.judge(claim, work, policy, problem, seconds, done, images, words)
 
+    def judge(self, claim, work: Work, policy, policy_problem="", seconds=None, done=lambda step: None, images=None, words=None) -> tuple[dict, dict]:
+        """Fraud checks and money rules on pages that are read. Without images, nothing is read again."""
         self.store.progress(claim, "checking")
-        member = member_of(policy, claim["policy_number"], reads)
+        problems, notes = work.problems, work.notes
+        member = member_of(policy, claim["policy_number"], work.reads)
+        fixed = {(c["page"], c["field"]) for c in work.corrections}
+        reads = [hindi_name(x, member, notes) if work.by_hand.get(x.page.file) == "hindi" and (x.page.file, "patient") not in fixed else x for x in work.reads]
         earlier = [from_evidence(e) for e in self.store.earlier(claim)]
-        today = self.today()
-        pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])
-        signals = fraud.check(pages, earlier, today)
+        today, hand_problems = self.today(), []
+
+        def look():
+            pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])
+            hand_problems.clear()
+            return pages, by_hand_is_no_proof(fraud.check(pages, earlier, today, work.second), work.by_hand, hand_problems)
+
+        pages, signals = look()
         doubtful = {f for s in signals if s.level == "red" and s.flag != "duplicate_bill" for f in s.files}
         doubtful |= {l.page for r in reads if r.page.file in doubtful for l in r.lines}  # all pages of a long bill
-        if doubtful:  # before we call it a problem of the claim, read these pages again
+        doubtful |= {r.page.file for r in reads if no_total(r)}
+        doubtful -= work.second.keys() | {page for page, _ in fixed}  # read twice already, or an officer looked at it
+        if doubtful and images:  # before we call it a problem of the claim, read these pages again
             self.store.progress(claim, "reading doubtful pages again")
-            by_name = {i.stem: i for i in images}
             try:
-                again = words | {name: read_again(self.reader, by_name[name]) for name in doubtful}
+                again = words | {name: read_again(self.reader, images[name]) for name in doubtful}
                 second = {r.page.file: r for r in join_bills([(read_page(name, w), w) for name, w in again.items()])}
                 reads = [settle(r, second[r.page.file], problems, notes) if r.page.file in doubtful else r for r in reads]
-                pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])
-                signals = fraud.check(pages, earlier, today, {name: second[name].page for name in doubtful})
+                work.second |= {name: second[name].page for name in doubtful}
+                pages, signals = look()
             except ReaderError as error:
                 notes.append(f"The second reading failed: {error}")
         done("fraud checks")
 
-        our = build_claim(policy, request.get("network"), reads, fraud.flags(signals), problems)
+        texts = [p.text for p in problems] + hand_problems + ([policy_problem] if policy_problem else [])
+        for r in reads:
+            if no_total(r) and not any(p.page == r.page.file and p.field == "printed_total" for p in problems):
+                texts.append(f"The printed total on page {r.page.file} was not found, so the bill lines could not be checked against it")
+        our = build_claim(policy, work.facts, reads, fraud.flags(signals), texts)
         result = calculate(our)
         done("money rules")
         answer = {"decision": result.decision, "payable_amount": result.payable, "fields": fields_of(our, pages), "fraud_flags": our.fraud_flags,
                   "lines": [asdict(l) for l in result.lines], "steps": [asdict(s) for s in result.steps], "clauses": result.clauses,
-                  "notes": result.notes + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds,
-                  "pages": [{"file": r.page.file, "kind": r.page.kind, "fields": {k: v for k, v in asdict(r.page).items() if k not in ("file", "kind", "lines")}
-                             | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes} for r in reads]}
+                  "notes": result.notes + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds or {}, "versions": VERSIONS,
+                  "missing": missing_documents(reads), "pages": [page_out(r, work.by_hand.get(r.page.file, "")) for r in reads],
+                  "work": {"second": {k: asdict(p) for k, p in work.second.items()}, "problems": [asdict(p) for p in problems], "notes": notes, "facts": work.facts,
+                           "corrections": work.corrections, "first": work.first}}
         return answer, to_evidence(pages)
+
+    def correct(self, row, change: dict, user: str) -> dict:
+        """One correction by an officer. Nothing is read again, so the answer comes at once."""
+        from starr.corrections import correct
+        before = json.loads(row["result"])
+        work = work_from(before)
+        work.first = work.first or {k: before[k] for k in ("decision", "payable_amount", "fraud_flags")}
+        entry = correct(work, change, self.today())
+        entry |= {"reason": change["reason"], "officer": user, "at": now()}
+        policy, problem = before["policy"], ""
+        if policy:
+            policy = policy | {k: day(policy[k]) for k in ("date_of_birth", "policy_start")}
+        else:
+            policy, problem = self.get_policy(row["policy_number"])
+        result, evidence = self.judge(row, work, policy, problem, before["seconds"])
+        if not self.store.replace_result(row, result, evidence):
+            raise LookupError
+        self.store.log(row["claim_id"], user, "value corrected", page=entry["page"], field=entry["field"], old=entry["old"], new=entry["new"], reason=entry["reason"],
+                       decision=result["decision"], payable=result["payable_amount"], fraud_flags=result["fraud_flags"], rules=result["versions"])
+        return entry
 
     def one(self) -> bool:
         """Take one claim from the queue. Returns False when the queue is empty."""
@@ -265,7 +464,8 @@ class Pipeline:
         claim_id = claim["claim_id"]
         self.store.log(claim_id, "system", "processing started", attempt=claim["attempts"])
         try:
-            result, evidence = self.process(claim)
+            with CARD.use():  # one claim keeps the graphics card until it is ready
+                result, evidence = self.process(claim)
         except Exception as error:  # an error in our program: try again, then tell the officer
             self.store.log(claim_id, "system", "processing error", error=f"{type(error).__name__}: {error}", attempt=claim["attempts"])
             if claim["attempts"] < MAX_ATTEMPTS:
@@ -274,7 +474,7 @@ class Pipeline:
                 self.store.finish(claim, "failed", {"error": f"{type(error).__name__}: {error}"})
             return True
         self.store.finish(claim, "ready", result, evidence)
-        self.store.log(claim_id, "system", "decision proposed", decision=result["decision"], payable=result["payable_amount"],
+        self.store.log(claim_id, "system", "decision proposed", decision=result["decision"], payable=result["payable_amount"], rules=result["versions"],
                        fraud_flags=result["fraud_flags"], clauses=result["clauses"], notes=result["notes"], seconds=result["seconds"])
         return True
 

@@ -11,6 +11,11 @@ import sys
 import threading
 from pathlib import Path
 
+try:
+    from starr.local_model import CARD
+except ImportError:  # the other process needs only serve()
+    CARD = None
+
 
 class ReaderError(Exception):
     pass
@@ -52,7 +57,7 @@ class Reader:
 
     def read(self, image: str) -> list[dict]:
         """Return [{text, score, box}] for one image. Tries a second time with a new process."""
-        with self.lock:
+        with self.lock, CARD.use(self):
             for attempt in (1, 2):
                 try:
                     if self.process is None or self.process.poll() is not None:

@@ -45,6 +45,16 @@ CREATE TABLE IF NOT EXISTS decisions (         -- one for each round of a claim
     reference TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (claim_id, round)
 );
+CREATE TABLE IF NOT EXISTS questions (         -- what officers asked the assistant
+    id INTEGER PRIMARY KEY, claim_id TEXT NOT NULL, round INTEGER NOT NULL, officer TEXT NOT NULL, at TEXT NOT NULL,
+    question TEXT NOT NULL, answer TEXT NOT NULL, seconds REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS letters (           -- exactly what was printed or copied
+    id INTEGER PRIMARY KEY, claim_id TEXT NOT NULL, round INTEGER NOT NULL, officer TEXT NOT NULL, at TEXT NOT NULL,
+    kind TEXT NOT NULL, language TEXT NOT NULL, letter TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS letters_claim ON letters (claim_id);
+CREATE INDEX IF NOT EXISTS questions_claim ON questions (claim_id);
 CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the audit trail cannot change'); END;
 CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the audit trail cannot change'); END;
 """
@@ -107,7 +117,8 @@ class Store:
         text = json.dumps(request, sort_keys=True)
         with self.lock:
             old = self.claim(claim_id)
-            if old and (old["request"] == text and old["status"] != "failed" or old["source"] != source or self.decided(old)):
+            if old and (old["request"] == text and old["status"] != "failed" or old["source"] != source or self.decided(old)
+                        or "before" in json.loads(old["request"])):  # an officer added pages to it
                 self.log(claim_id, "system", "same request received again" if old["request"] == text else "new files refused")
                 return "same"
             if old:  # new files for a known claim: process again, but keep its place in the order of arrival
@@ -118,6 +129,29 @@ class Store:
                          claim_id, policy_number, text, source, now())
             self.log(claim_id, actor, "received again" if old else "received", files=len(request.get("files", request.get("uploads", []))), policy_number=policy_number)
             return "again" if old else "new"
+
+    def add_pages(self, row, uploads: list[str], actor) -> bool:
+        """The hospital's reply. The pages that were read stay, and a new round starts. False: the claim changed in the meantime."""
+        result, old = json.loads(row["result"]), json.loads(row["request"])
+        request = {"uploads": uploads, "policy_number": row["policy_number"], "before": {k: result[k] for k in ("pages", "work")}, "files_before": old.get("files_before", []) + old.get("files", []) + old.get("uploads", [])}
+        with self.lock:
+            now_row = self.claim(row["claim_id"])
+            if (now_row["round"], now_row["status"], now_row["result"]) != (row["round"], "ready", row["result"]):
+                return False
+            self.run("UPDATE claims SET request=?, status='queued', round=round+1, opened_at=NULL, step='', attempts=0, result=NULL, evidence=NULL, ready_at=NULL WHERE claim_id=?",
+                     json.dumps(request, sort_keys=True, ensure_ascii=False), row["claim_id"])
+            self.log(row["claim_id"], actor, "reply added", files=len(uploads))
+        return True
+
+    def replace_result(self, row, result: dict, evidence: dict) -> bool:
+        """After a correction. The round goes up, so a second officer cannot decide on the old numbers."""
+        with self.lock:
+            now_row = self.claim(row["claim_id"])
+            if (now_row["round"], now_row["result"]) != (row["round"], row["result"]) or self.decided(now_row):
+                return False
+            dump = lambda x: json.dumps(x, ensure_ascii=False, default=str)
+            self.run("UPDATE claims SET result=?, evidence=?, round=round+1 WHERE claim_id=?", dump(result), dump(evidence), row["claim_id"])
+        return True
 
     def take(self) -> sqlite3.Row | None:
         """The oldest claim that waits. Claims are processed in order, because a duplicate is found on the later claim."""

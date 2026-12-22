@@ -37,6 +37,8 @@ class Page:
     room_days: int | None = None
     lines: list[tuple[str, Decimal]] = field(default_factory=list)
     printed_total: Decimal | None = None
+    procedure: str | None = None
+    bad_dates: dict[str, str] = field(default_factory=dict)  # dates that are printed but do not exist: {"admission": "31/02/2026"}
 
 
 @dataclass
@@ -93,8 +95,11 @@ def compare_name(seen, right, settings) -> str:
     joined = max(like("".join(a), "".join(b)), like("".join(name_words(seen)), "".join(name_words(right))))
     if joined < settings["name_red_below"]:
         return "red"
-    if len(a) == len(b) and any(len(y) >= 5 and like(x, y) < settings["name_word_red_below"] for x, y in zip(name_words(seen), name_words(right))):
-        return "red"  # "Rajesh Iyer" for "Ramesh Iyer": the long names are close, the first names are not
+    # "Rajesh Iyer" for "Ramesh Iyer": the whole names are close, the first names are not. In a short name one letter
+    # is a large part, so "Rami" for "Ravi" stays a note and "Raju" for "Ravi" is another person.
+    limit = lambda word: settings["name_word_red_below"] if len(word) >= 5 else settings["name_short_word_red_below"] if len(word) >= 3 else 0
+    if len(a) == len(b) and any(like(x, y) < limit(y) for x, y in zip(name_words(seen), name_words(right))):
+        return "red"
     return "amber"
 
 
@@ -135,6 +140,11 @@ def check_identity(claim: ClaimPages, second: dict[str, Page], day: date, settin
                     level = "amber"
                     message += f". A second reading gives '{getattr(again, name)}'. Look at the page"
             signals.append(Signal(level, "name_age_mismatch" if level == "red" else "", message, [page.file]))
+    aged = sorted((p for p in claim.pages if p.age is not None), key=lambda p: p.age)
+    if claim.member.date_of_birth is None and aged and aged[-1].age - aged[0].age > settings["age_years_allowed"]:
+        low, high = aged[0], aged[-1]  # no date of birth to compare with, so the pages are compared with each other
+        sure = all(second[p.file].age in (None, p.age) for p in (low, high) if p.file in second)
+        signals.append(Signal("red" if sure else "amber", "name_age_mismatch" if sure else "", f"The age is {low.age} on one page and {high.age} on another", [low.file, high.file]))
     return signals
 
 
@@ -150,6 +160,17 @@ def stay(claim: ClaimPages) -> tuple[date, date] | None:
     return first, last
 
 
+def any_day(text: str) -> bool:
+    numbers = [int(x) for x in re.findall(r"\d+", text)]
+    if len(numbers) != 3:
+        return False
+    year, month, day = numbers if numbers[0] > 31 else reversed(numbers)
+    try:
+        return bool(date(year, month, day))
+    except ValueError:
+        return False
+
+
 def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
     signals = []
     red = lambda message, *files: signals.append(Signal("red", "impossible_dates", message, list(files)))
@@ -158,16 +179,29 @@ def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
         if p.admission and p.discharge:
             if p.discharge < p.admission:
                 red(f"Discharge {p.discharge} is before admission {p.admission}", p.file)
-            elif p.room_days and (p.discharge - p.admission).days != p.room_days and not (p.room_days == 1 and p.discharge == p.admission):
-                red(f"The bill has {p.room_days} room days. The dates give {(p.discharge - p.admission).days}", p.file)
+            elif p.room_days and (nights := (p.discharge - p.admission).days) != p.room_days and not (p.room_days == 1 and nights == 0):
+                # Some hospitals count the first and the last day. With two kinds of room, the days at the top are only for one of them.
+                usual = p.room_days == nights + 1 or len(room_lines(p)) > 1
+                (amber if usual else red)(f"The bill has {p.room_days} room days. The dates give {nights}", p.file)
+        for name, text in p.bad_dates.items():
+            # A handwritten 1 is often read as 7, twice in the same way: month 17 is month 11. Then the paper is probably right.
+            misread = p.kind not in ("bill", "discharge") or any_day(text.replace("7", "1"))
+            (amber if misread else red)(f"The {name.split('_')[0]} date is read as '{text}'. This day does not exist", p.file)
         if p.admission and p.admission < claim.member.policy_start:
             red(f"Admission {p.admission} is before the policy started on {claim.member.policy_start}", p.file)
         for label, day in (("admission", p.admission), ("discharge", p.discharge), ("page", p.page_date)):
             if day and day > today:
                 red(f"The {label} date {day} is in the future", p.file)
-        if p.kind == "bill" and p.page_date and p.discharge and p.page_date < p.discharge:
+        if p.kind == "bill" and p.page_date and p.admission and p.page_date < p.admission:
+            red(f"The bill date {p.page_date} is before admission {p.admission}", p.file)
+        elif p.kind == "bill" and p.page_date and p.discharge and p.page_date < p.discharge:
             amber(f"The bill date {p.page_date} is before discharge {p.discharge}. It may be an interim bill", p.file)
     with_dates = [p for p in claim.pages if p.kind in ("bill", "discharge")]
+    came, left = [p for p in with_dates if p.admission], [p for p in with_dates if p.discharge]
+    if came and left:
+        a, b = min(came, key=lambda p: p.admission), max(left, key=lambda p: p.discharge)
+        if a is not b and b.discharge < a.admission:  # one page has only the admission, the other only the discharge
+            red(f"Discharge {b.discharge} is before admission {a.admission}", a.file, b.file)
     for i, a in enumerate(with_dates):
         for b in with_dates[i + 1:]:
             for label in ("admission", "discharge"):
@@ -182,6 +216,10 @@ def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
     return signals
 
 
+def room_lines(page: Page) -> list[Decimal]:
+    return [a for label, a in page.lines if re.search(r"room|icu", label, re.I)]
+
+
 def check_totals(claim: ClaimPages, settings) -> list[Signal]:
     signals, tolerance = [], settings["money_tolerance"]
     bills = [p for p in claim.pages if p.kind == "bill"]
@@ -191,9 +229,10 @@ def check_totals(claim: ClaimPages, settings) -> list[Signal]:
             signals.append(Signal("amber", "", "The printed total was not found", [p.file]))
         elif abs(total - p.printed_total) > tolerance:
             signals.append(Signal("red", "total_mismatch", f"The lines add up to {rupees(total)}. The printed total is {rupees(p.printed_total)}", [p.file]))
-        rent = sum((a for label, a in p.lines if re.search(r"room|icu", label, re.I)), Decimal(0))
+        rent = sum(room_lines(p), Decimal(0))
         if rent and p.room_rate and p.room_days and abs(p.room_rate * p.room_days - rent) > tolerance:
-            signals.append(Signal("red", "total_mismatch", f"Room rent is {rupees(rent)}. {rupees(p.room_rate)} x {p.room_days} days is {rupees(p.room_rate * p.room_days)}", [p.file]))
+            one = len(room_lines(p)) == 1  # with two kinds of room, one rate cannot explain the sum
+            signals.append(Signal("red" if one else "amber", "total_mismatch" if one else "", f"Room rent is {rupees(rent)}. {rupees(p.room_rate)} x {p.room_days} days is {rupees(p.room_rate * p.room_days)}", [p.file]))
         for (label, amount), times in Counter((re.sub(r"\W", "", l.lower()), a) for l, a in p.lines).items():
             if times > 1:
                 signals.append(Signal("amber", "", f"The line '{label}' of {rupees(amount)} is on the bill {times} times", [p.file]))
@@ -202,11 +241,18 @@ def check_totals(claim: ClaimPages, settings) -> list[Signal]:
                 signals.append(Signal("amber", "", f"The line '{label}' has the amount {rupees(amount)}", [p.file]))
     for i, a in enumerate(bills):
         for b in bills[i + 1:]:
-            if code(a.bill_no) != code(b.bill_no):
-                signals.append(Signal("amber", "", f"The claim has two different bills: {a.bill_no} and {b.bill_no}", [a.file, b.file]))
+            if different_bills(a, b, settings):
+                signals.append(Signal("amber", "", f"The claim has two different bills: {a.bill_no or 'no number'} and {b.bill_no or 'no number'}", [a.file, b.file]))
             elif sorted(x for _, x in a.lines) != sorted(x for _, x in b.lines) or a.printed_total != b.printed_total:
-                signals.append(Signal("red", "total_mismatch", f"Two copies of bill {a.bill_no} have different amounts", [a.file, b.file]))
+                signals.append(Signal("red", "total_mismatch", f"Two copies of bill {a.bill_no or 'without a number'} have different amounts", [a.file, b.file]))
     return signals
+
+
+def different_bills(a: Page, b: Page, settings=SETTINGS) -> bool:
+    """Two bills, and not two copies of one. Without numbers the amounts decide."""
+    if code(a.bill_no) or code(b.bill_no):
+        return code(a.bill_no) != code(b.bill_no)
+    return share_of_equal_amounts(a, b)[0] < settings["same_bill_note_share"]
 
 
 def same_hospital(a, b, settings) -> bool:
@@ -226,27 +272,35 @@ def check_duplicates(claim: ClaimPages, earlier: list[ClaimPages], settings) -> 
     for old in earlier:
         if old.claim_id == claim.claim_id:
             continue  # the same claim sent again
+        x, y = stay(claim), stay(old)
+        person = compare_name(patient(claim), patient(old), settings) != "red"
         found = {}
         for a in mine:
             for b in (p for p in old.pages if p.kind == "bill"):
                 hospital = same_hospital(a.hospital, b.hospital, settings)
                 share, same = share_of_equal_amounts(a, b)
+                many = same >= settings["same_bill_min_lines"]
                 if code(a.bill_no) and code(a.bill_no) == code(b.bill_no):
-                    found.setdefault("red" if hospital or not (a.hospital and b.hospital) else "amber", (f"Bill {a.bill_no} is already in claim {old.claim_id}", a.file))
+                    found.setdefault("red" if hospital or not (a.hospital and b.hospital) or share == 1 and many else "amber", (f"Bill {a.bill_no} is already in claim {old.claim_id}", a.file))
                 elif hospital and share >= settings["same_bill_share"]:
-                    # A short bill can be equal by chance, for example two cataract packages.
-                    level = "red" if same >= settings["same_bill_min_lines"] else "amber"
+                    # A short bill can be equal by chance, for example two cataract packages. Not for one person on the same days.
+                    level = "red" if many or share == 1 and same >= 2 and person and x and x == y else "amber"
                     found.setdefault(level, (f"{share:.0%} of the amounts are the same as bill {b.bill_no} in claim {old.claim_id}, with another bill number", a.file))
+                elif hospital and share >= settings["same_bill_note_share"] and same >= 3 and person:  # different people often have equal fixed prices
+                    found.setdefault("amber", (f"{share:.0%} of the amounts are the same as bill {b.bill_no} in claim {old.claim_id}. Compare the two bills", a.file))
         # Family members can share a policy, so the patient must be the same person too.
-        x, y = stay(claim), stay(old)
-        person = compare_name(patient(claim), patient(old), settings) != "red"
-        if x and y and code(claim.member.policy) == code(old.member.policy) and person and x[0] < y[1] and y[0] < x[1]:
+        one_day = x and x == y and x[0] == x[1] and same_hospital(hospital_of(claim), hospital_of(old), settings)
+        if x and y and code(claim.member.policy) == code(old.member.policy) and person and (x[0] < y[1] and y[0] < x[1] or one_day):
             found.setdefault("red", (f"The same patient was already in hospital from {y[0]} to {y[1]} in claim {old.claim_id}", mine[0].file if mine else ""))
         level = "red" if "red" in found else "amber"
         if found:
             message, file = found[level]
             signals.append(Signal(level, "duplicate_bill" if level == "red" else "", message, [file] if file else []))
     return signals
+
+
+def hospital_of(claim: ClaimPages) -> str | None:
+    return next((p.hospital for p in claim.pages if p.kind in ("bill", "discharge") and p.hospital), None)
 
 
 def patient(claim: ClaimPages) -> str:
@@ -259,11 +313,32 @@ def check_hospital(claim: ClaimPages, settings) -> list[Signal]:
             for p in pages[1:] if not same_hospital(p.hospital, pages[0].hospital, settings)]
 
 
+OPERATION_LINE = re.compile(r"surgeon|an(?:a?e)sth|\bot\b|operation|implant", re.I)
+OPERATION_NAME = re.compile(r"ectomy|plasty|otomy|fixation|repair|replacement|lithotripsy|phaco|surgery|surgical|caesarean|c-section", re.I)
+NO_OPERATION = re.compile(r"^(?:medical|conservative|nil|none|no|na|observation|supportive)", re.I)
+
+
+def check_treatment(claim: ClaimPages) -> list[Signal]:
+    """Does the bill fit the treatment? Only a note: a package can hide a surgeon fee, and a summary can forget an operation."""
+    summaries = [p for p in claim.pages if p.kind == "discharge"]
+    bill = next((p for p in claim.pages if p.kind == "bill" and p.lines), None)
+    if not summaries or bill is None:
+        return []
+    named = [p.procedure for p in claim.pages if p.procedure and not NO_OPERATION.match(p.procedure.strip())]
+    charged = [(label, a) for label, a in bill.lines if OPERATION_LINE.search(label)]
+    files = [bill.file, summaries[0].file]
+    if charged and not named:
+        return [Signal("amber", "", f"The bill has {', '.join(l for l, _ in charged)} for {rupees(sum(a for _, a in charged))}, but the discharge summary names no operation", files)]
+    if not charged and any(OPERATION_NAME.search(n) for n in named):
+        return [Signal("amber", "", f"The treatment is '{named[0]}', but the bill has no surgeon or operation charge. It may be a package", files)]
+    return []
+
+
 def check(claim: ClaimPages, earlier: list[ClaimPages], today: date, second: dict[str, Page] | None = None, settings=SETTINGS) -> list[Signal]:
     """Run all checks. 'second' holds another reader's result for a page, by file name."""
     period = stay(claim)
     signals = (check_identity(claim, second or {}, period[0] if period else today, settings) + check_dates(claim, today)
-               + check_totals(claim, settings) + check_duplicates(claim, earlier, settings) + check_hospital(claim, settings))
+               + check_totals(claim, settings) + check_duplicates(claim, earlier, settings) + check_hospital(claim, settings) + check_treatment(claim))
     return sorted(signals, key=lambda s: s.level != "red")
 
 

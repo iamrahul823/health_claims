@@ -56,7 +56,7 @@ def clean(text: str) -> str:
     return re.sub(r"(?<=[a-z])(?=[A-Z][a-z]+\s*:)", " ", text)  # "NaiduCollected:" is a name joined to the next label
 
 
-def rows_of(words: list[dict]) -> list[list[Item]]:
+def rows_of(words: list[dict], clean=clean) -> list[list[Item]]:
     """Remove the tilt of the page, then put the boxes into rows, from left to right."""
     if not words:
         return []
@@ -77,13 +77,22 @@ def rows_of(words: list[dict]) -> list[list[Item]]:
     return [sorted(r, key=lambda i: i.x) for r in rows]
 
 
+def row_texts(words: list[dict]) -> list[tuple[str, list]]:
+    """Every row of the page as it was read, with one box around the row."""
+    out = []
+    for row in rows_of(words, clean=str.strip):
+        first, last = row[0].box, row[-1].box
+        out.append(("  ".join(i.text for i in row), [first[0], last[1], last[2], first[3]]))
+    return out
+
+
 # ---------- values ----------
 
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
 
-def read_date(text) -> date | None:
-    """Indian order: 05/11/2026 is 5 November. A date that does not exist, such as month 71, is None."""
+def date_parts(text) -> tuple[int, int, int] | None:
+    """(year, month, day) as printed, also when that day does not exist. Indian order: 05/11/2026 is 5 November."""
     text = str(text or "").lower()
     digits = re.sub(r"(?<=[\d\-/. ])[oq](?=[\d\-/. ])|(?<=\d)[oq]|[oq](?=\d)", "0", text)
     if m := re.search(r"(?<!\d)(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)", digits):
@@ -96,8 +105,13 @@ def read_date(text) -> date | None:
         mo, d, y = MONTHS.index(m[1]) + 1, int(m[2]), int(m[3])
     else:
         return None
+    return y + 2000 if y < 100 else y, mo, d
+
+
+def read_date(text) -> date | None:
+    """A date that does not exist, such as 31 February, is None."""
     try:
-        return date(y + 2000 if y < 100 else y, mo, d)
+        return date(*(date_parts(text) or (0, 0, 0)))
     except ValueError:
         return None
 
@@ -222,11 +236,15 @@ TABLE_HEAD = re.compile(r"particulars|description|(?:charge|item|service)s?\s*(?
 PART_TOTAL = re.compile(r"sub\s*-?\s*total|gross", re.I)  # used as the total only when no final total is printed
 CARRIED = re.compile(r"page\s*total|carried|brought|\bc/f|\bb/f", re.I)  # the bill goes on, on another page
 END_TOTAL = re.compile(r"(?:grand|net|bill|final)?\s*(?:total|amount\s*payable|payable\s*amount|bill\s*amount)\b|net\s*(?:amount|payable|bill)", re.I)
+LAST_TOTAL = re.compile(r"grand|net|final|(?:total\s*)?(?:bill\s*amount|amount\s*payable|payable)", re.I)  # can follow a first "Total"
+OPERATION = re.compile(r"knee|hip\b|shoulder|elbow|joint|replacement|abdominal|laparoscopic|parenteral|\w(?:ectomy|plasty|otomy|scopy)\b", re.I)  # "Total knee replacement" is an item
+PAID = re.compile(r"advance|deposit|paid|payment|received|receipt|balance|refund|\bdue\b|insurer|insurance|\btpa\b|patient|co-?pay", re.I)  # who paid what: after the bill itself
+DISCOUNT = re.compile(r"\b(?:discount|concession|waiver|rebate)|^less\b", re.I)
 
 
 def bill_table(rows: list[list[Item]], file: str, started=False) -> tuple[list[Line], Decimal | None, list | None, tuple | None]:
     """Return the lines, the printed total with its place, and (rate, days) when the room line shows them."""
-    lines, part_total, room = [], None, None
+    lines, part_total, end, room = [], None, None, None  # end: (number of lines, total, its place) at the last total so far
     for row in rows:
         text = " ".join(i.text for i in row)
         if not started:
@@ -244,15 +262,24 @@ def bill_table(rows: list[list[Item]], file: str, started=False) -> tuple[list[L
         if PART_TOTAL.search(label) and value is not None:
             part_total = (value, box)
             continue
-        if END_TOTAL.match(label.strip()):
-            return lines, value, box, room
+        if end and PAID.search(label):
+            break
+        if END_TOTAL.match(label.strip()) and not OPERATION.search(label):
+            if end is None or value is not None and (end[1] is None or LAST_TOTAL.match(label.strip())):
+                end = len(lines), value, box
+            continue
         if value is None or not re.search(r"[A-Za-z]", label):
             continue
+        if DISCOUNT.search(label):
+            value = -abs(value)
         if re.search(r"room|icu|ward|bed", label, re.I) and len(numbers) >= 3:
-            a, b = numbers[-3][1], numbers[-2][1]
-            if a * b == value:
-                room = (max(a, b), int(min(a, b)))
+            (first, a), (_, b) = numbers[-3:-1]
+            in_table = first.x > min(i.x for i, x in amounts if x is None)  # not the row number before the name
+            if a * b == value or in_table and max(a, b) >= 100 and 1 <= min(a, b) <= 90 and min(a, b) % 1 == 0:
+                room = (max(a, b), int(min(a, b)))  # also when the product is wrong: the fraud check must see it
         lines.append(Line(with_spaces(label), value, file, box))
+    if end:
+        return lines[:end[0]], end[1], end[2], room
     return (lines, *(part_total or (None, None)), room)
 
 
@@ -270,7 +297,7 @@ HOSPITAL = re.compile(r"hospital|clinic|nursing\s*home|medical|health\s*care|hea
 
 
 def read_page(file: str, words: list[dict]) -> PageRead:
-    rows = rows_of(words)
+    rows = rows_of([w | {"text": w.get("english", w["text"])} for w in words])
     texts = [" ".join(i.text for i in r) for r in rows]
     text = "\n".join(texts)
     kind = kind_of(text)
@@ -282,7 +309,9 @@ def read_page(file: str, words: list[dict]) -> PageRead:
         n = named[0] if named else min(1 if kind == "prescription" else 0, len(texts) - 1)
         hospital, boxes["hospital"] = texts[n], rows[n][0].box
 
-    age = re.search(r"\d+", f.get("age_sex") or f.get("age") or "")
+    age_text = f.get("age_sex") or f.get("age") or ""
+    age = re.search(r"\d+", age_text)
+    years = None if not age else 0 if re.match(r"\s*(?:months?|mths?|weeks?|wks?|days?)\b", age_text[age.end():], re.I) else int(age[0])
     sex = re.findall(r"\b(?:male|female|[MF])\b|(?<=\d)[MF]\b", f.get("age_sex") or f.get("sex") or "", re.I)
     for name in ("age", "sex"):
         if "age_sex" in boxes:
@@ -301,10 +330,11 @@ def read_page(file: str, words: list[dict]) -> PageRead:
         rate, days = room_of(f.get("room", ""))
         if room and not (rate and days):
             rate, days = room
-    page = Page(file=file, kind=kind, hospital=hospital, patient=f.get("patient"), age=int(age[0]) if age else None,
+    dates = {"admission": f.get("admission"), "discharge": f.get("discharge"), "page_date": f.get(when) if kind in ("bill", "prescription", "lab") else None}
+    bad_dates = {name: value for name, value in dates.items() if date_parts(value) and not read_date(value)}
+    page = Page(file=file, kind=kind, hospital=hospital, patient=f.get("patient"), age=years,
                 sex=sex[-1][0].upper() if sex else None, date_of_birth=read_date(f.get("date_of_birth")), policy=f.get("policy"),
-                admission=read_date(f.get("admission")), discharge=read_date(f.get("discharge")),
-                page_date=read_date(f.get(when)) if kind in ("bill", "prescription", "lab") else None,
+                **{name: read_date(value) for name, value in dates.items()}, bad_dates=bad_dates, procedure=f.get("procedure"),
                 bill_no=f.get("bill_no"), room_rate=rate, room_days=days, lines=[(l.label, l.amount) for l in lines], printed_total=total)
     diagnosis = f.get("diagnosis")
     return PageRead(page, re.sub(r"\s*\(.*", "", diagnosis).strip() if diagnosis else None,

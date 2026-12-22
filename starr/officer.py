@@ -4,6 +4,7 @@ import re
 import secrets
 import statistics
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,10 +13,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from starr import assistant, letters
 from starr.auth import TooManyTries
 from starr.core_system import CoreError
+from starr.corrections import NotPossible, second_person
+from starr.local_model import ModelError
 from starr.pipeline import INDIA
 from starr.policy_text import clauses
+from starr.rules import SETTINGS as RULES
 from starr.store import now
 
 REASONS = {
@@ -29,6 +34,7 @@ REASONS = {
     "fraud": "Fraud warning not supported",
     "other": "Another reason",
 }
+CLAIM_TYPES = RULES["claim_types"]
 MAX_FILES, MAX_FILE, MAX_ALL = 60, 50_000_000, 200_000_000
 SIGNATURES = (b"%PDF-", b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
 router = APIRouter(prefix="/api")
@@ -82,8 +88,8 @@ def logout(request: Request, user: dict = Depends(person_writing)):
 
 
 @router.get("/me")
-def me(user: dict = Depends(person)):
-    return user | {"reasons": REASONS}
+def me(request: Request, user: dict = Depends(person)):
+    return user | {"reasons": REASONS, "claim_types": CLAIM_TYPES, "assistant": request.app.state.assistant.ready}
 
 
 # ---------- the list ----------
@@ -142,7 +148,9 @@ def claim(number: int, request: Request, user: dict = Depends(person)):
         words = clauses((result.get("policy") or {}).get("plan") or "")
     history = [e | {"hash": e["hash"][:12]} for e in store.events(row["claim_id"])]
     decision = next(iter(store.run("SELECT * FROM decisions WHERE claim_id=? AND round=?", row["claim_id"], row["round"])), None)
-    return summary(row) | {"round": row["round"], "result": result, "clauses": words, "events": history, "to_check": to_check(result or {}), "decision": dict(decision) if decision else None}
+    return summary(row) | {"round": row["round"], "result": result, "clauses": words, "events": history, "to_check": to_check(result or {}), "second_person": second_person(result or {}), "decision": dict(decision) if decision else None,
+                           "questions": questions(store, row["claim_id"]),
+                           "letters": [dict(r) for r in store.run("SELECT officer, at, kind, language FROM letters WHERE claim_id=? ORDER BY id", row["claim_id"])]}
 
 
 @router.get("/claims/{number}/pages/{file}")
@@ -161,41 +169,161 @@ def page(number: int, file: str, request: Request, size: str = "full", user: dic
     return FileResponse(ready, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
+# ---------- questions to the assistant ----------
+
+WAITING = threading.BoundedSemaphore(4)  # more questions than this at the same time are refused
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=3, max_length=400)
+
+
+def questions(store, claim_id) -> list[dict]:
+    rows = store.run("SELECT * FROM questions WHERE claim_id=? ORDER BY id DESC LIMIT 30", claim_id)
+    return [{k: r[k] for k in ("id", "officer", "at", "question", "seconds")} | json.loads(r["answer"]) for r in reversed(rows)]
+
+
+def page_words(request: Request, number: int, result: dict) -> dict:
+    out = {}
+    for p in result.get("pages", []):
+        try:
+            out[p["file"]] = json.loads(page_image(request, number, p["file"]).with_suffix(".words.json").read_text(encoding="utf-8"))
+        except (HTTPException, OSError, ValueError):
+            pass  # an older claim: the fields are used
+    return out
+
+
+def claim_lines(request: Request, row, text: str) -> dict:
+    result = json.loads(row["result"])
+    return assistant.sources(result, clauses((result.get("policy") or {}).get("plan") or ""), page_words(request, row["number"], result), text)
+
+
+@router.post("/claims/{number}/ask/prepare")
+def prepare(number: int, request: Request, user: dict = Depends(person_writing)):
+    row, model = find(request, number), request.app.state.assistant
+    if row["status"] == "ready" and model.ready and WAITING.acquire(blocking=False):
+        def job(lines):
+            try:
+                assistant.prepare(model, lines)
+            except ModelError:
+                pass  # the question itself will tell the officer
+            finally:
+                WAITING.release()
+        threading.Thread(target=job, args=(claim_lines(request, row, ""),), daemon=True).start()
+    return {"ok": True}
+
+
+@router.post("/claims/{number}/ask")
+def ask(number: int, body: Question, request: Request, user: dict = Depends(person_writing)):
+    row, store, model = find(request, number), store_of(request), request.app.state.assistant
+    if row["status"] != "ready":
+        raise HTTPException(409, "The claim is still being read")
+    if not model.ready:
+        raise HTTPException(503, "The assistant is not installed on this server")
+    if not WAITING.acquire(blocking=False):
+        raise HTTPException(429, "Other questions are waiting. Try again in a minute")
+    begun, text = time.monotonic(), " ".join(body.question.split())
+    try:
+        answer = assistant.ask(model, text, claim_lines(request, row, text), questions(store, row["claim_id"])[-3:])
+    except ModelError:
+        raise HTTPException(503, "The assistant is busy or did not start. Your claim is not changed. Try again in a minute")
+    finally:
+        WAITING.release()
+    seconds = round(time.monotonic() - begun, 1)
+    store.run("INSERT INTO questions (claim_id, round, officer, at, question, answer, seconds) VALUES (?,?,?,?,?,?,?)",
+              row["claim_id"], row["round"], user["name"], now(), text, json.dumps(answer, ensure_ascii=False), seconds)
+    store.log(row["claim_id"], user["name"], "asked the assistant", found=answer["found"], lines=[s["id"] for s in answer["sources"]], seconds=seconds)
+    return questions(store, row["claim_id"])[-1]
+
+
 # ---------- upload ----------
 
 @router.post("/claims")
 def upload(request: Request, policy_number: str = Form(max_length=40), claim_id: str = Form("", max_length=60), files: list[UploadFile] = File(),
-           user: dict = Depends(person_writing)):
+           network: str = Form("", pattern="^(yes|no|)$"), claim_type: str = Form("hospitalisation", max_length=40), user: dict = Depends(person_writing)):
     policy_number, claim_id = policy_number.strip().upper(), claim_id.strip().upper()
     if not re.fullmatch(r"[A-Z0-9\-/]{4,40}", policy_number):
         raise HTTPException(422, "Write the policy number, for example STH2400074")
     if claim_id and not re.fullmatch(r"[A-Z0-9\-_/]{3,60}", claim_id):
         raise HTTPException(422, "The claim number can have letters, digits and -")
+    if claim_type not in CLAIM_TYPES:
+        raise HTTPException(422, "This claim type is not in the rules")
+    claim_id = claim_id or f"UP-{datetime.now(INDIA):%y%m%d}-{secrets.token_hex(3).upper()}"
+    store = store_of(request)
+    if store.claim(claim_id):
+        raise HTTPException(409, f"Claim {claim_id} exists already. Open it to add pages")
+    names = save_files(store, files)
+    store.add(claim_id, policy_number, {"uploads": names, "network": {"yes": True, "no": False}.get(network), "claim_type": claim_type, "policy_number": policy_number}, source="upload", actor=user["name"])
+    request.app.state.pipeline.wake.set()
+    return {"number": store.claim(claim_id)["number"], "claim_id": claim_id}
+
+
+@router.post("/claims/{number}/reply")
+def reply(number: int, request: Request, round: int = Form(), files: list[UploadFile] = File(), user: dict = Depends(person_writing)):
+    """The hospital answered: its new pages join the claim, and everything is checked again."""
+    store, row = store_of(request), find(request, number)
+    if row["status"] != "ready" or row["round"] != round:
+        raise HTTPException(409, "The claim changed. Load it again")
+    if row["final"] and row["final"] != "query":
+        raise HTTPException(409, "This claim is decided. A supervisor must open it again first")
+    if row["sent"] == "waiting":
+        raise HTTPException(409, "The query is on its way to the core system. Try again in a minute")
+    if "work" not in json.loads(row["result"]):
+        raise HTTPException(409, "This claim was read by an older version. Add it again as a new claim")
+    if not store.add_pages(row, save_files(store, files, f"r{round}_"), user["name"]):
+        raise HTTPException(409, "The claim changed. Load it again")
+    request.app.state.pipeline.wake.set()
+    return {"ok": True}
+
+
+def save_files(store, files: list[UploadFile], start="") -> list[str]:
     if len(files) > MAX_FILES:
         raise HTTPException(422, f"A claim can have {MAX_FILES} files")
-    claim_id = claim_id or f"UP-{datetime.now(INDIA):%y%m%d}-{secrets.token_hex(3).upper()}"
-    pipeline, store = request.app.state.pipeline, store_of(request)
-    if store.claim(claim_id):
-        raise HTTPException(409, f"Claim {claim_id} exists already")
-    batch, total, names = secrets.token_hex(8), 0, []
-    contents = []
+    batch, total, names, contents = secrets.token_hex(8), 0, [], []
     for n, f in enumerate(files, 1):
         data = f.file.read(MAX_FILE + 1)
         total += len(data)
-        name = re.sub(r"[^\w.\-]", "_", Path(f.filename or "file").name)[-80:].lstrip(".") or f"file_{n}"
+        name = re.sub(r"[^\w.\-]", "_", Path(f.filename or "file").name)[-70:].lstrip(".") or f"file_{n}"
         if len(data) > MAX_FILE or total > MAX_ALL:
             raise HTTPException(413, f"{name} is too large. One file can have 50 MB, and all files together 200 MB")
         if not data.startswith(SIGNATURES):
             raise HTTPException(415, f"{name} is not a PDF, JPG or PNG file")
-        contents.append((f"{n:02}_{name}", data))
+        contents.append((f"{start}{n:02}_{name}", data))
     folder = store.folder / "uploads" / batch
     folder.mkdir(parents=True)
     for name, data in contents:
         (folder / name).write_bytes(data)
         names.append(f"{batch}/{name}")
-    store.add(claim_id, policy_number, {"uploads": names, "network": None, "policy_number": policy_number}, source="upload", actor=user["name"])
-    pipeline.wake.set()
-    return {"number": store.claim(claim_id)["number"], "claim_id": claim_id}
+    return names
+
+
+# ---------- corrections ----------
+
+class Correction(BaseModel):
+    round: int
+    page: str = Field("", max_length=120)
+    field: str = Field(max_length=30)
+    value: str = Field("", max_length=200)
+    line: int | None = Field(None, ge=0, le=500)  # for a bill line; none means a new line
+    label: str = Field("", max_length=120)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/claims/{number}/correct")
+def correct_value(number: int, body: Correction, request: Request, user: dict = Depends(person_writing)):
+    row = find(request, number)
+    if row["status"] != "ready" or row["round"] != body.round:
+        raise HTTPException(409, "The claim changed. Load it again")
+    if row["final"]:
+        raise HTTPException(409, "This claim is decided. A supervisor must open it again first")
+    if "work" not in json.loads(row["result"]):
+        raise HTTPException(409, "This claim was read by an older version. Add it again as a new claim")
+    try:
+        return request.app.state.pipeline.correct(row, body.model_dump(exclude={"round"}) | {"reason": body.reason.strip()}, user["name"])
+    except NotPossible as error:
+        raise HTTPException(422, str(error))
+    except LookupError:
+        raise HTTPException(409, "The claim changed. Load it again")
 
 
 # ---------- the decision ----------
@@ -239,7 +367,9 @@ def decide(number: int, body: Decision, request: Request, user: dict = Depends(p
     if changed and body.decision != "query" and body.payable < proposed[1] and known and body.clause not in known:
         raise HTTPException(422, "Add a policy clause. You cannot pay less without one")
     # An officer recommends a rejection. It goes to the core system only after a supervisor agrees.
-    committee = body.decision == "reject" and user["role"] != "supervisor"
+    # The same holds when a correction removed a warning or raised the amount, and the claim is paid.
+    second = second_person(result) if body.decision in ("approve", "partial") else ""
+    committee = bool(body.decision == "reject" or second) and user["role"] != "supervisor"
     with store.lock:
         current = find(request, number)
         if current["round"] != body.round or current["status"] != "ready":
@@ -249,8 +379,8 @@ def decide(number: int, body: Decision, request: Request, user: dict = Depends(p
         store.run("INSERT INTO decisions (claim_id, round, decision, payable, proposed_decision, proposed_payable, reason_code, reason, clause, officer, at, sent) "
                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", row["claim_id"], row["round"], body.decision, body.payable, *proposed,
                   body.reason_code if changed else "", body.reason.strip(), body.clause if changed else "", user["name"], now(), "committee" if committee else "waiting")
-        store.log(row["claim_id"], user["name"], "rejection recommended" if committee else "proposal changed" if changed else "proposal accepted", decision=body.decision, payable=body.payable,
-                  proposed_decision=proposed[0], proposed_payable=proposed[1], reason_code=body.reason_code, reason=body.reason.strip(), clause=body.clause, checked=body.checked)
+        store.log(row["claim_id"], user["name"], ("rejection recommended" if body.decision == "reject" else "payment recommended") if committee else "proposal changed" if changed else "proposal accepted", decision=body.decision, payable=body.payable,
+                  proposed_decision=proposed[0], proposed_payable=proposed[1], reason_code=body.reason_code, reason=body.reason.strip(), clause=body.clause, checked=body.checked, rules=result.get("versions"), second_person=second)
     request.app.state.sender.wake.set()
     return {"ok": True}
 
@@ -260,16 +390,16 @@ class Round(BaseModel):
 
 
 @router.post("/claims/{number}/confirm")
-def confirm_rejection(number: int, body: Round, request: Request, user: dict = Depends(person_writing)):
+def confirm_decision(number: int, body: Round, request: Request, user: dict = Depends(person_writing)):
     if user["role"] != "supervisor":
-        raise HTTPException(403, "Only a supervisor can confirm a rejection")
+        raise HTTPException(403, "Only a supervisor can confirm this")
     store = store_of(request)
     with store.lock:
         row = find(request, number)
         if row["sent"] != "committee" or row["round"] != body.round:
             raise HTTPException(409, "The claim changed. Load it again")
         store.run("UPDATE decisions SET sent='waiting' WHERE claim_id=? AND round=?", row["claim_id"], row["round"])
-        store.log(row["claim_id"], user["name"], "rejection confirmed")
+        store.log(row["claim_id"], user["name"], "rejection confirmed" if row["final"] == "reject" else "payment confirmed")
     request.app.state.sender.wake.set()
     return {"ok": True}
 
@@ -295,7 +425,78 @@ def reopen(number: int, body: Reopen, request: Request, user: dict = Depends(per
     return {"ok": True}
 
 
+@router.post("/claims/{number}/resend")
+def resend(number: int, body: Round, request: Request, user: dict = Depends(person_writing)):
+    """Send a decision again that the core system did not take. The request ID stays the same, so it cannot be recorded twice."""
+    store = store_of(request)
+    with store.lock:
+        row = find(request, number)
+        if row["sent"] != "problem" or row["round"] != body.round:
+            raise HTTPException(409, "The claim changed. Load it again")
+        store.run("UPDATE decisions SET sent='waiting', tries=0, problem='' WHERE claim_id=? AND round=?", row["claim_id"], row["round"])
+        store.log(row["claim_id"], user["name"], "sent again")
+    request.app.state.sender.wake.set()
+    return {"ok": True}
+
+
+# ---------- letters ----------
+
+class Letter(BaseModel):
+    round: int
+    language: str = Field(pattern="^(en|hi)$")
+    asks: list[str] = Field([], max_length=60)
+    extra: str = Field("", max_length=600)
+    save: bool = False
+
+
+def letter_parts(request: Request, number: int):
+    row = find(request, number)
+    if row["status"] != "ready":
+        raise HTTPException(409, "The claim is still being read")
+    result = json.loads(row["result"])
+    decision = next(iter(store_of(request).run("SELECT * FROM decisions WHERE claim_id=? AND round=?", row["claim_id"], row["round"])), None)
+    return row, result, dict(decision) if decision else {"decision": result["decision"], "payable": 0 if result["decision"] == "reject" else result["payable_amount"], "clause": ""}
+
+
+@router.get("/claims/{number}/letter")
+def letter_choices(number: int, request: Request, user: dict = Depends(person)):
+    row, result, decision = letter_parts(request, number)
+    asks, left = letters.asks(result, to_check(result))
+    kind = decision["decision"]
+    return {"kind": kind, "asks": asks if kind == "query" else [], "left": left if kind == "query" else [], "needs_words": letters.needs_words(kind, result, decision),
+            "final": bool(row["final"]) and row["sent"] != "committee"}
+
+
+@router.post("/claims/{number}/letter")
+def make_letter(number: int, body: Letter, request: Request, user: dict = Depends(person_writing)):
+    """A draft for the screen, or with 'save' the final letter. Only a decided claim has a final letter."""
+    row, result, decision = letter_parts(request, number)
+    if row["round"] != body.round:
+        raise HTTPException(409, "The claim changed. Load it again")
+    kind, chosen = decision["decision"], [a for a in letters.asks(result, to_check(result))[0] if a["id"] in body.asks]
+    if body.save:
+        if not row["final"] or row["sent"] == "committee":
+            raise HTTPException(409, "Decide the claim first. A letter before that is only a draft")
+        if kind == "query" and not chosen and not body.extra.strip():
+            raise HTTPException(422, "Choose at least one thing to ask for, or write it yourself")
+        if letters.needs_words(kind, result, decision) and len(body.extra.strip()) < 10:
+            raise HTTPException(422, "You changed the proposal. Explain it to the patient in your own words")
+    known = clauses((result.get("policy") or {}).get("plan") or "")
+    text = letters.letter(kind, body.language, {k: row[k] for k in ("claim_id", "policy_number", "reference")}, result, known, str(datetime.now(INDIA).date()), chosen, body.extra, decision)
+    if body.save:
+        store = store_of(request)
+        store.run("INSERT INTO letters (claim_id, round, officer, at, kind, language, letter) VALUES (?,?,?,?,?,?,?)", row["claim_id"], row["round"], user["name"], now(), kind, body.language, json.dumps(text, ensure_ascii=False))
+        store.log(row["claim_id"], user["name"], "letter made", kind=kind, language=body.language, asked_for=[a["id"] for a in chosen])
+    return text
+
+
 # ---------- sending decisions to the core system ----------
+
+def remark(d) -> str:
+    """What the core system stores beside the decision. The officer's own words come first."""
+    usual = {"approve": "Approved as proposed", "partial": "Approved in part as proposed", "reject": "Rejected as proposed", "query": "Query. Nothing is payable until it is answered"}
+    return d["reason"] or usual[d["decision"]]
+
 
 class Sender:
     """Sends each decision once and reads the status back. Runs in its own thread, so the officer does not wait."""
@@ -310,23 +511,29 @@ class Sender:
         key, claim_id = (d["claim_id"], d["round"]), d["claim_id"]
         try:
             # The request ID depends only on the claim and the round, so a new try can never create a second submission.
-            answer = self.core.submit(claim_id, d["decision"], d["payable"], d["reason"] or "Proposal accepted", f"starr-{d['number']}-{d['round']}-{d['at']}")
+            answer = self.core.submit(claim_id, d["decision"], d["payable"], remark(d), f"starr-{d['number']}-{d['round']}-{d['at']}")
             back = self.core.status(claim_id)
             fits = back["reference"] == answer["reference"] and float(back["payable"] or 0) == d["payable"]
             problem = "" if fits else f"The core system shows {back['reference']} with ₹{back['payable'] or 0}"
             self.store.run("UPDATE decisions SET sent=?, reference=?, problem=? WHERE claim_id=? AND round=?", "confirmed" if fits else "problem", answer["reference"], problem, *key)
             self.store.log(claim_id, "core system", "decision confirmed" if fits else "decision does not match", reference=answer["reference"], status=back["status"], problem=problem)
-        except CoreError as error:
+        except Exception as error:  # an answer in a form that we do not expect must not stop the decisions behind it
+            problem = str(error) if isinstance(error, CoreError) else f"The answer of the core system was not understood ({type(error).__name__})"
             tries = d["tries"] + 1
-            self.store.run("UPDATE decisions SET tries=?, problem=?, sent=? WHERE claim_id=? AND round=?", tries, str(error), "waiting" if tries < 10 else "problem", *key)
-            self.store.log(claim_id, "core system", "sending failed", error=str(error), tries=tries)
+            self.store.run("UPDATE decisions SET tries=?, problem=?, sent=? WHERE claim_id=? AND round=?", tries, problem, "waiting" if tries < 10 else "problem", *key)
+            self.store.log(claim_id, "core system", "sending failed", error=problem, tries=tries)
             self.wake.wait(min(60, 5 * tries))
         return True
 
     def run(self):
         while not self.stopping:
             self.wake.clear()
-            if not self.one():
+            try:
+                busy = self.one()
+            except Exception as error:  # for example the disk is full: wait and go on
+                print(f"sending: {type(error).__name__}: {error}", flush=True)
+                busy = False
+            if not busy:
                 self.wake.wait(10)
 
 

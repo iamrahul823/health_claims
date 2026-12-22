@@ -4,6 +4,7 @@ Order: check the claim, then policy sections 3 to 6: waiting period, non-payable
 proportionate deduction, disease limit, co-pay, sum insured, rounding.
 Missing or conflicting information always gives "query". It is never paid without an officer.
 """
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field, replace
@@ -14,7 +15,20 @@ from pathlib import Path
 
 from starr.diseases import Disease, identify, squash
 
-SETTINGS = json.loads((Path(__file__).parent / "settings" / "policy_rules.json").read_text(encoding="utf-8"))
+FOLDER = Path(__file__).parent / "settings"
+SETTINGS = json.loads((FOLDER / "policy_rules.json").read_text(encoding="utf-8"))
+
+
+def versions() -> dict[str, str]:
+    """Which rules made a result. The letters after the date come from the file itself, so a change is visible even when nobody changed the date."""
+    out = {}
+    for name in ("policy_rules", "fraud_rules", "diseases"):
+        data = (FOLDER / f"{name}.json").read_bytes().replace(b"\r\n", b"\n")
+        out[name] = f"{json.loads(data).get('version', '')} {hashlib.sha256(data).hexdigest()[:8]}".strip()
+    return out
+
+
+VERSIONS = versions()  # read once, together with the rules, so both always belong together
 
 
 @dataclass
@@ -169,6 +183,10 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
         return claim, [f"The patient was admitted on {claim.admission}, before the policy started on {claim.policy_start}"], notes, False
     if claim.date_of_birth is None and any("from_age" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
         problems.append("The date of birth is missing. The co-pay depends on the age")
+    if claim.claim_type not in settings["claim_types"]:
+        problems.append(f"There are no rules for the claim type '{claim.claim_type}'")
+    if claim.network is None and any("network" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
+        problems.append("It is not known if the hospital is in the network. The co-pay depends on it")
     if claim.discharge and claim.discharge < claim.admission:
         problems.append("The discharge date is before the admission date")
 

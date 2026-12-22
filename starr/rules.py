@@ -212,10 +212,12 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
         return finish(claim, billed, Decimal(0), lines, steps, notes, problems, settings)
     if wait:
         problems.append(f"A waiting period may apply (clause {wait[1]}). {wait[0]}")
-    # A doubt about the disease stops the claim only while it can change the money.
+    # A doubt about the disease stops the claim only while it can change the money. A disease that nobody
+    # recognises can always be an excluded treatment.
     in_wait = any(full_months(claim.policy_start, claim.admission) < w.get("months", 0) for w in settings["waits"])
     limited = disease.groups & {s["for"] for s in settings["sub_limits"]}
-    (problems if in_wait or limited else notes).extend(disease.doubts)
+    unknown = not disease.groups and not disease.code
+    (problems if in_wait or limited or unknown else notes).extend(disease.doubts)
     if disease.groups & set(settings["excluded"]["for"]):
         problems.append(f"The treatment may be excluded (clause {settings['excluded']['clause']})")
     if claim.discharge == claim.admission:
@@ -262,7 +264,7 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
 
 
 def finish(claim, billed, payable, lines, steps, notes, problems, settings) -> Result:
-    total = int(round_rupee(payable))
+    total = int(round_rupee(min(payable, billed)))  # a discount line can make the bill smaller than its items
     clauses = sorted({x.clause for x in lines + steps if x.clause not in ("", "2.1")})
     if claim.fraud_flags or problems:
         decision = "query"

@@ -81,7 +81,8 @@ class Identity(unittest.TestCase):
 
     def test_names(self):
         for seen, right, level in (("Calitha Bhatt", "Lalitha Bhatt", "amber"), ("Ramesh lyer", "Ramesh Iyer", ""), ("Mrs. Bhatt Lalitha", "Lalitha Bhatt", ""),
-                                   ("R Iyer", "Ramesh Iyer", "amber"), ("Rajesh Iyer", "Ramesh Iyer", "red"), ("ललिता भट्ट", "Lalitha Bhatt", "amber")):
+                                   ("R Iyer", "Ramesh Iyer", "amber"), ("Rajesh Iyer", "Ramesh Iyer", "red"), ("Ramesh Kr. Iyer", "Ramesh Kumar Iyer", ""),
+                                   ("Ramesh Iyer", "Ramesh Kumar Iyer", "amber"), ("Mohd Arif Khan", "Mohammed Arif Khan", ""), ("Rekha Rao", "Rekha Bhatt", "red"), ("ललिता भट्ट", "Lalitha Bhatt", "amber")):
             self.assertEqual(compare_name(seen, right, SETTINGS), level, seen)
 
     def test_age_one_year_different_is_normal(self):

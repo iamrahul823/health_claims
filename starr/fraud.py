@@ -71,6 +71,7 @@ def code(text) -> str:
 def name_words(text) -> list[str]:
     # OCR mixes I, l and 1. Titles are not part of the name.
     found = re.findall(r"[a-z]+", str(text or "").lower().replace("1", "l").replace("0", "o"))
+    found = [SETTINGS["name_short_forms"].get(w, w) for w in found]
     return [w.replace("i", "l") for w in found if w not in ("mr", "mrs", "ms", "miss", "dr", "shri", "smt", "master", "baby")]
 
 
@@ -87,6 +88,8 @@ def compare_name(seen, right, settings) -> str:
         return ""
     if len(a) == len(b) and all(x == y or (min(len(x), len(y)) == 1 and x[0] == y[0]) for x, y in zip(a, b)):
         return "amber"  # an initial: "R Iyer" for "Ramesh Iyer"
+    if set(a) and (set(a) < set(b) or set(b) < set(a)):
+        return "amber"  # a part is left out: "Ramesh Iyer" for "Ramesh Kumar Iyer"
     joined = max(like("".join(a), "".join(b)), like("".join(name_words(seen)), "".join(name_words(right))))
     if joined < settings["name_red_below"]:
         return "red"

@@ -190,9 +190,9 @@ class DiseaseRecognition(unittest.TestCase):
         for name in ("", None, "Hernia", "Renal st", "Something new"):
             self.assertEqual(self.result(name).decision, "query", name)
 
-    def test_unknown_disease_does_not_matter_after_the_waiting_periods(self):
-        r = self.result("Something new", date(2020, 1, 1))
-        self.assertEqual((r.decision, len(r.notes)), ("approve", 1))
+    def test_unknown_disease_without_a_code_can_be_excluded_treatment(self):
+        self.assertEqual(self.result("Something new", date(2020, 1, 1)).decision, "query")
+        self.assertEqual(self.result("Something new (L93.0)", date(2020, 1, 1)).decision, "approve")
 
     def test_another_disease_with_a_code_is_paid_normally(self):
         self.assertEqual(self.result("Umbilical hernia (K42.9)").decision, "approve")
@@ -210,12 +210,17 @@ class DiseaseRecognition(unittest.TestCase):
             self.assertEqual((r.decision, r.clauses), ("reject", ["3.1"]), name)
 
     def test_accidents_have_no_30_day_wait(self):
-        for name in ("Dog bite", "Snake bite", "Burns of hand", "Dislocation of shoulder", "Concussion", "Fractureofradius", "Unreadable (S52.5)"):
+        for name in ("Dog bite", "Snake bite", "Burns of hand", "Dislocation of shoulder", "Concussion", "RTA with polytrauma", "Fractureofradius", "Unreadable (S52.5)"):
             self.assertEqual(self.result(name, self.DAY_9).payable, 18600, name)
 
     def test_excluded_treatment_goes_to_the_officer(self):
-        for name in ("Cosmetic rhinoplasty", "Self-inflicted injury"):
+        for name in ("Cosmetic rhinoplasty", "Rhinoplasty", "Breast augmentation", "Self-inflicted injury", "Laceration of wrist (X78.9)"):
             self.assertEqual(self.result(name, date(2020, 1, 1)).decision, "query", name)
+        r = self.result("Deformity of nose (M95.0)", date(2020, 1, 1), procedure="Aesthetic nose correction")
+        self.assertEqual(r.decision, "query")
+
+    def test_the_name_of_a_hospital_is_not_an_accident(self):
+        self.assertEqual(self.result("Viral fever, City Trauma Centre", self.DAY_9).decision, "reject")
 
 
 class CheckTheClaimFirst(unittest.TestCase):
@@ -234,6 +239,10 @@ class CheckTheClaimFirst(unittest.TestCase):
     def test_admission_before_the_policy_started_is_never_paid(self):
         r = calculate(make(diagnosis="Fracture of radius", policy_start=date(2027, 1, 1)))
         self.assertEqual((r.decision, r.payable), ("query", 0))
+
+    def test_a_discount_never_gives_more_than_the_bill(self):
+        r = calculate(make({"Pharmacy": 5000, "Discount": -500}))
+        self.assertEqual((r.decision, r.payable), ("query", 4500))
 
     def test_two_room_lines_share_one_limit(self):
         r = calculate(make({"Room rent": 20000, "Room charges": 30000}, room_rate=Decimal(10000), room_days=5))

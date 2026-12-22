@@ -1,0 +1,37 @@
+{
+  "about": "How a disease is recognised. 'icd' holds ICD-10 code beginnings, 'names' the usual names, 'short' abbreviations that must match a whole word, 'operations' procedures that prove the disease. Waiting periods and limits are in policy_rules.json and refer to these groups by name.",
+  "groups": {
+    "cataract": {"icd": ["H25", "H26", "H28"], "names": ["cataract", "motiyabind", "मोतियाबिंद", "मोतियाबिन्द"], "operations": ["cataract", "phacoemulsification", "phaco with iol"]},
+    "inguinal hernia": {"icd": ["K40"], "names": ["inguinal hernia", "hernia inguinal", "groin hernia", "इंगुइनल हर्निया", "वंक्षण हर्निया"], "operations": ["inguinal hernia repair", "inguinal hernioplasty", "inguinal herniorrhaphy"]},
+    "knee replacement": {"icd": [], "names": ["knee replacement", "knee joint replacement", "knee arthroplasty", "घुटना प्रत्यारोपण", "घुटने का प्रत्यारोपण"], "short": ["tkr", "tka"], "operations": ["knee replacement", "knee joint replacement", "knee arthroplasty"]},
+    "hysterectomy": {"icd": [], "names": ["hysterectomy", "removal of uterus", "हिस्टेरेक्टॉमी"], "short": ["tah", "tlh"], "operations": ["hysterectomy", "removal of uterus"]},
+    "kidney stones": {"icd": ["N20", "N22"], "names": ["kidney stone", "kidney calculus", "kidney calculi", "renal stone", "renal calculus", "renal calculi", "ureteric stone", "ureteric calculus", "ureteric calculi", "ureteral stone", "ureteral calculus", "ureteral calculi", "nephrolithiasis", "urolithiasis", "ureterolithiasis", "गुर्दे की पथरी", "किडनी की पथरी"], "operations": ["ureteroscopic lithotripsy", "percutaneous nephrolithotomy"], "operations_short": ["pcnl", "eswl", "rirs"]},
+
+    "accident": {"icd": ["S", "T0", "T1", "T2", "T30", "T31", "T32", "T33", "T34", "T35", "T63", "T71", "V", "W", "X0", "X1", "X2", "X3", "X4", "X5"], "names": ["हड्डी टूट", "फ्रैक्चर", "दुर्घटना"], "short": ["fracture", "fractures", "accident", "accidental", "injury", "injuries", "burn", "burns", "trauma", "bite", "sting", "sprain", "dislocation", "laceration", "concussion", "wound", "चोट"],
+                 "not_when": ["kidney injury", "renal injury", "lung injury", "liver injury", "myocardial injury", "pathological fracture", "stress fracture", "osteoporotic fracture"]},
+    "excluded treatment": {"icd": ["X6", "X7", "X80", "X81", "X82", "X83", "X84", "Z411"], "names": ["cosmetic surgery", "cosmetic rhinoplasty", "liposuction", "hair transplant", "self inflicted", "self harm", "attempted suicide"], "short": ["cosmetic", "suicide", "suicidal"], "operations": ["cosmetic surgery", "cosmetic rhinoplasty", "liposuction", "hair transplant"]},
+
+    "typhoid": {"icd": ["A01"], "names": ["typhoid", "enteric fever", "टाइफाइड"]},
+    "dengue": {"icd": ["A90", "A91", "A97"], "names": ["dengue", "डेंगू"]},
+    "malaria": {"icd": ["B50", "B51", "B52", "B53", "B54"], "names": ["malaria", "मलेरिया"]},
+    "pneumonia": {"icd": ["J12", "J13", "J14", "J15", "J16", "J17", "J18"], "names": ["pneumonia", "निमोनिया"]},
+    "appendicitis": {"icd": ["K35", "K36", "K37"], "names": ["appendicitis", "अपेंडिसाइटिस"], "operations": ["appendectomy", "appendicectomy"]},
+    "gallstones": {"icd": ["K80"], "names": ["gallstone", "gall bladder stone", "cholelithiasis", "cholecystitis"], "operations": ["cholecystectomy"]},
+    "stomach infection": {"icd": ["A09", "K52"], "names": ["gastroenteritis", "diarrhoea", "diarrhea"]},
+    "urine infection": {"icd": ["N390"], "names": ["urinary tract infection"], "short": ["uti"]},
+    "kidney failure": {"icd": ["N17", "N18", "N19"], "names": ["acute kidney injury", "renal failure", "kidney failure", "chronic kidney disease"], "short": ["aki", "ckd"]},
+    "acid reflux": {"icd": ["K21", "R12"], "names": ["heartburn", "gastroesophageal reflux"], "short": ["gerd"]},
+    "heart attack": {"icd": ["I21", "I22"], "names": ["myocardial infarction", "heart attack"]},
+    "stroke": {"icd": ["I63", "I64"], "names": ["cerebral infarction"], "short": ["stroke"]},
+    "asthma": {"icd": ["J45", "J46"], "names": ["bronchial asthma"], "short": ["asthma"]},
+    "bronchitis": {"icd": ["J20", "J40", "J41", "J42"], "names": ["bronchitis"]},
+    "lung disease": {"icd": ["J44"], "names": ["chronic obstructive pulmonary"], "short": ["copd"]},
+    "diabetes": {"icd": ["E10", "E11", "E13", "E14"], "names": ["diabetes", "diabetic"]},
+    "high blood pressure": {"icd": ["I10"], "names": ["hypertension"]},
+    "covid": {"icd": ["U071", "U072"], "names": ["coronavirus"], "short": ["covid"]},
+    "viral fever": {"icd": ["B34"], "names": ["viral fever"]}
+  },
+  "unclear_names": ["hernia", "stone", "stones", "calculus", "calculi", "पथरी", "हर्निया"],
+  "past_or_absent": ["history of", "h/o", "k/c/o", "old", "previous", "past", "operated", "post", "s/p", "no", "not", "without", "denies", "ruled out"],
+  "name_similarity": 0.86
+}

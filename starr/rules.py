@@ -1,15 +1,18 @@
 """Money rules. No AI in this file: the same input always gives the same answer.
 
-Order (policy sections 3 to 6): waiting period, non-payable items, room limit,
-proportionate deduction, cataract limit, co-pay, sum insured, rounding.
+Order: check the claim, then policy sections 3 to 6: waiting period, non-payable items, room limit,
+proportionate deduction, disease limit, co-pay, sum insured, rounding.
+Missing or conflicting information always gives "query". It is never paid without an officer.
 """
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
+
+from starr.diseases import Disease, identify, squash
 
 SETTINGS = json.loads((Path(__file__).parent / "settings" / "policy_rules.json").read_text(encoding="utf-8"))
 
@@ -23,17 +26,23 @@ class BillLine:
 
 @dataclass
 class Claim:
-    plan: str
-    sum_insured: int
-    date_of_birth: date
-    policy_start: date
-    admission: date
-    diagnosis: str
-    room_rate: Decimal
-    room_days: int
+    """None means that the value was not found on the pages."""
+    plan: str | None
+    sum_insured: int | None
+    date_of_birth: date | None
+    policy_start: date | None
+    admission: date | None
+    diagnosis: str | None
+    room_rate: Decimal | None
+    room_days: int | None
     is_icu: bool
     lines: list[BillLine]
     fraud_flags: list[str] = field(default_factory=list)
+    icd: str = ""
+    procedure: str = ""
+    discharge: date | None = None
+    claim_type: str = "hospitalisation"
+    network: bool | None = None
 
 
 @dataclass
@@ -81,17 +90,27 @@ def full_months(start: date, end: date) -> int:
     return (end.year - start.year) * 12 + end.month - start.month - (end.day < start.day)
 
 
-def letters(text: str) -> str:
-    return re.sub(r"[^a-z]", "", text.lower())  # OCR often loses the spaces
+def core_words(text: str, settings) -> str:
+    """The part of a bill item that tells it apart: 'OT charges' gives 'ot'."""
+    text = squash(text)
+    for word in settings["label_common_words"]:
+        text = text.removesuffix(word)
+    return text
 
 
 def line_group(label: str, settings=SETTINGS) -> str | None:
-    """Find which group a bill line belongs to. Allows small OCR spelling errors."""
+    """Find which group a bill line belongs to. Allows small OCR spelling errors, but not another item:
+    'Other charges' is not 'OT charges', and 'Non-consumables' is not 'Consumables'."""
     best, best_score = None, 0.0
+    full, core = squash(label), core_words(label, settings)
     for group, names in settings["line_items"].items():
         for name in names:
-            score = SequenceMatcher(None, letters(label), letters(name)).ratio()
-            if score > best_score:
+            name_core = core_words(name, settings)
+            if len(name_core) <= 3 and core != name_core or core.startswith("non") != name_core.startswith("non"):
+                continue
+            score = SequenceMatcher(None, full, squash(name)).ratio()
+            core_score = SequenceMatcher(None, core, name_core).ratio()
+            if score > best_score and core_score >= settings["label_core_similarity"]:
                 best, best_score = group, score
     return best if best_score >= settings["label_similarity"] else None
 
@@ -103,45 +122,122 @@ def room_limit(claim: Claim, settings=SETTINGS) -> Decimal:
     return Decimal(claim.sum_insured) * rule["percent_of_sum_insured"][kind] / 100
 
 
-def waiting_period(claim: Claim, settings=SETTINGS) -> tuple[str, str] | None:
-    """Return (reason, clause) when the illness is not covered yet."""
-    illness = letters(claim.diagnosis)
-    has = lambda words: any(letters(w) in illness for w in words)
-    months, need = full_months(claim.policy_start, claim.admission), settings["specific_wait_months"]
-    if has(settings["specific_wait_illnesses"]) and months < need:
-        return f"{claim.diagnosis} is covered after {need} months. The policy was {months} months old", "3.2"
-    days = (claim.admission - claim.policy_start).days
-    if days < settings["initial_wait_days"] and not has(settings["accident_words"]):
-        return f"Illness in the first {settings['initial_wait_days']} days. The policy was {days} days old", "3.1"
+def money_groups(settings) -> set[str]:
+    """The diseases that change the amount in this policy."""
+    groups = {"accident"} | set(settings["excluded"]["for"]) | {s["for"] for s in settings["sub_limits"]}
+    for wait in settings["waits"]:
+        groups |= set(wait["for"]) if isinstance(wait["for"], list) else set()
+    return groups
+
+
+def waiting_period(claim: Claim, disease: Disease, settings=SETTINGS) -> tuple[str, str, bool] | None:
+    """Return (reason, clause, sure) when a disease on the claim is not covered yet."""
+    for wait in settings["waits"]:
+        if "months" in wait:
+            need, age, unit = wait["months"], full_months(claim.policy_start, claim.admission), "months"
+        else:
+            need, age, unit = wait["days"], (claim.admission - claim.policy_start).days, "days"
+        if age >= need:
+            continue
+        if wait["for"] == "any illness":
+            if not disease.main & set(wait["not_for"]):
+                return f"Illness in the first {need} {unit}. The policy was {age} {unit} old", wait["clause"], True
+            continue
+        waiting = disease.groups & set(wait["for"])
+        if waiting:
+            # Sure only when this disease is the reason for the stay, not one of several diseases.
+            sure = bool(disease.main & waiting) and (bool(disease.code) or disease.main == waiting)
+            return f"{', '.join(sorted(waiting)).capitalize()} is covered after {need} {unit}. The policy was {age} {unit} old", wait["clause"], sure
     return None
 
 
-def calculate(claim: Claim, settings=SETTINGS) -> Result:
-    plan = settings["plans"][claim.plan]
-    billed = sum((l.amount for l in claim.lines), Decimal(0))
-    lines, steps, notes = [], [], []
+def tidy(claim: Claim, settings) -> tuple[Claim, list[str], bool]:
+    """Check the claim before any calculation. Returns the claim, the problems, and whether it can be calculated."""
+    problems, plan = [], str(claim.plan or "").strip().upper()
+    known = [p for p in settings["plans"] if p in re.findall(r"[A-Z]+", plan)]
+    claim = replace(claim, plan=known[0] if len(known) == 1 else None)
+    for name, label in (("plan", "policy plan"), ("sum_insured", "sum insured"), ("policy_start", "policy start date"), ("admission", "admission date")):
+        if not getattr(claim, name):
+            problems.append(f"The {label} is missing or not readable")
+    if not claim.lines:
+        problems.append("The bill has no lines")
+    if problems:
+        return claim, problems, False
 
-    wait = waiting_period(claim, settings)
-    if wait:
+    if claim.admission < claim.policy_start:
+        return claim, [f"The patient was admitted on {claim.admission}, before the policy started on {claim.policy_start}"], False
+    if claim.date_of_birth is None and any("from_age" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
+        problems.append("The date of birth is missing. The co-pay depends on the age")
+    if claim.discharge and claim.discharge < claim.admission:
+        problems.append("The discharge date is before the admission date")
+
+    room = [l for l in claim.lines if line_group(l.label, settings) == "room"]
+    rent = sum((l.amount for l in room), Decimal(0))
+    if room:
+        rate, days = claim.room_rate or None, claim.room_days or None
+        if not rate or not days:
+            problems.append("The room rate or the number of room days is missing")
+            days = days or (int(rent / rate) if rate and rent >= rate else 1)
+            rate = rate or rent / days
+        elif abs(rate * days - rent) > 1:
+            problems.append(f"Room rent is {rupees(rent)}, but {rupees(rate)} x {days} days is {rupees(rate * days)}. "
+                            "There may be two kinds of room")
+        if not claim.is_icu and any("icu" in squash(l.label) for l in room):
+            problems.append("The bill has an ICU line, but the room is not marked as ICU")
+        claim = replace(claim, room_rate=rate, room_days=days)
+    return claim, problems, True
+
+
+def copay_applies(when: dict, claim: Claim) -> bool:
+    unknown = set(when) - {"from_age", "claim_type", "network"}
+    if unknown:
+        raise ValueError(f"Co-pay condition not known: {unknown}")
+    if "from_age" in when and (claim.date_of_birth is None or full_years(claim.date_of_birth, claim.admission) < when["from_age"]):
+        return False
+    return all(getattr(claim, key) == when[key] for key in ("claim_type", "network") if key in when)
+
+
+def calculate(claim: Claim, settings=SETTINGS) -> Result:
+    billed = sum((l.amount for l in claim.lines), Decimal(0))
+    claim, problems, can_calculate = tidy(claim, settings)
+    lines, steps, notes = [], [], []
+    if not can_calculate:
+        lines = [LineResult(l.label, l.amount, Decimal(0), "Held for the officer. " + problems[0], "", l.page) for l in claim.lines]
+        return finish(claim, billed, Decimal(0), lines, steps, notes, problems, settings)
+
+    disease = identify(claim.diagnosis, claim.icd, claim.procedure, money_groups(settings))
+    wait = waiting_period(claim, disease, settings)
+    if wait and wait[2] and not disease.doubts:
         lines = [LineResult(l.label, l.amount, Decimal(0), wait[0], wait[1], l.page) for l in claim.lines]
-        return finish(claim, billed, Decimal(0), lines, steps, notes, settings)
+        return finish(claim, billed, Decimal(0), lines, steps, notes, problems, settings)
+    if wait:
+        problems.append(f"A waiting period may apply (clause {wait[1]}). {wait[0]}")
+    # A doubt about the disease stops the claim only while it can change the money.
+    in_wait = any(full_months(claim.policy_start, claim.admission) < w.get("months", 0) for w in settings["waits"])
+    limited = disease.groups & {s["for"] for s in settings["sub_limits"]}
+    (problems if in_wait or limited else notes).extend(disease.doubts)
+    if disease.groups & set(settings["excluded"]["for"]):
+        problems.append(f"The treatment may be excluded (clause {settings['excluded']['clause']})")
+    if claim.discharge == claim.admission:
+        notes.append("The stay is shorter than one day. Clause 1.1 needs 24 hours, except for day care")
 
     limit = room_limit(claim, settings)
-    over_limit = claim.room_rate > limit
-    share = limit / claim.room_rate if over_limit else Decimal(1)
+    over_limit = bool(claim.room_rate) and claim.room_rate > limit
+    room_left = limit * (claim.room_days or 0)  # shared by all room lines
     for l in claim.lines:
         group = line_group(l.label, settings)
         pay, reason, clause = l.amount, "Payable in full", "2.1"
         if group is None or l.amount < 0:
             pay, reason, clause = Decimal(0), "Item not recognised. Held for the officer", ""
-            notes.append(f"Check the bill line '{l.label}' ({rupees(l.amount)})")
+            problems.append(f"Check the bill line '{l.label}' ({rupees(l.amount)})")
         elif group == "not_payable":
             pay, reason, clause = Decimal(0), "Non-payable item", "5.1"
         elif group == "room" and over_limit:
-            pay = min(l.amount, limit * claim.room_days)
+            pay = min(l.amount, room_left)
+            room_left -= pay
             reason, clause = f"Room limit is {rupees(limit)} a day, charged {rupees(claim.room_rate)}", "4.1"
         elif group == "reduced_with_room" and over_limit:
-            pay = round_rupee(l.amount * share)  # each line is rounded: official answers CLM010 and CLM015 need this
+            pay = round_rupee(l.amount * limit / claim.room_rate)  # each line is rounded: official answers CLM010 and CLM015 need this
             reason, clause = f"Reduced in proportion to room rent ({rupees(limit)} / {rupees(claim.room_rate)})", "4.2"
         lines.append(LineResult(l.label, l.amount, pay, reason, clause, l.page))
     payable = sum((l.payable for l in lines), Decimal(0))
@@ -152,22 +248,23 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
             steps.append(Step(reason, clause, payable - amount))
             payable = amount
 
-    if "cataract" in letters(claim.diagnosis):
-        cap = Decimal(plan["cataract_limit"])
-        reduce_to(cap, f"Cataract limit {rupees(cap)}", "4.3")
-        if re.search(r"both|bilateral", claim.diagnosis, re.I):
-            notes.append("Both eyes are mentioned. The cataract limit is per eye, and one eye was used")
-    copay = plan["copay"]
-    if copay and full_years(claim.date_of_birth, claim.admission) >= copay["from_age"]:
-        reduce_to(payable * (100 - copay["percent"]) / 100, f"Co-pay {copay['percent']}%", "6.1")
+    for rule in settings["sub_limits"]:
+        if rule["for"] in disease.groups:
+            cap = Decimal(rule["rupees"][claim.plan])
+            if rule.get("per") == "eye" and payable > cap and re.search(r"both|bilateral|b/l|\bou\b|right and left|left and right", f"{claim.diagnosis} {claim.procedure}", re.I):
+                problems.append(f"Both eyes are mentioned. The limit is {rupees(cap)} per eye, and one eye was used")
+            reduce_to(cap, f"{rule['for'].capitalize()} limit {rupees(cap)}", rule["clause"])
+    for copay in settings["plans"][claim.plan]["copays"]:
+        if copay_applies(copay["when"], claim):
+            reduce_to(payable * (100 - copay["percent"]) / 100, f"Co-pay {copay['percent']}%", copay["clause"])
     reduce_to(Decimal(claim.sum_insured), f"Sum insured {rupees(claim.sum_insured)}", "1.3")
-    return finish(claim, billed, payable, lines, steps, notes, settings)
+    return finish(claim, billed, payable, lines, steps, notes, problems, settings)
 
 
-def finish(claim, billed, payable, lines, steps, notes, settings) -> Result:
+def finish(claim, billed, payable, lines, steps, notes, problems, settings) -> Result:
     total = int(round_rupee(payable))
     clauses = sorted({x.clause for x in lines + steps if x.clause not in ("", "2.1")})
-    if claim.fraud_flags or not claim.lines or any(not l.clause for l in lines):
+    if claim.fraud_flags or problems:
         decision = "query"
     elif total == 0:
         decision = "reject"
@@ -175,7 +272,7 @@ def finish(claim, billed, payable, lines, steps, notes, settings) -> Result:
         decision = small_cut_decision(billed - payable, billed, notes, settings)
     else:
         decision = "partial"
-    return Result(decision, total, billed, lines, steps, clauses, notes)
+    return Result(decision, total, billed, lines, steps, clauses, problems + notes)
 
 
 def small_cut_decision(cut, billed, notes, settings) -> str:

@@ -15,3 +15,6 @@
 *.gguf
 __pycache__/
 *.pyc
+
+# Names and policy numbers from the claims pack
+/tests/data/pages_60.json

@@ -1,0 +1,21 @@
+{
+  "version": "2026-12-22",
+  "plans": {
+    "SMART":  {"room_limit": {"percent_of_sum_insured": {"normal": 1, "icu": 2}}, "cataract_limit": 40000, "copay": {"percent": 10, "from_age": 61}},
+    "FAMILY": {"room_limit": {"rupees": {"normal": 6000, "icu": 12000}}, "cataract_limit": 35000, "copay": null},
+    "SENIOR": {"room_limit": {"rupees": {"normal": 5000, "icu": 10000}}, "cataract_limit": 30000, "copay": {"percent": 20, "from_age": 0}}
+  },
+  "initial_wait_days": 30,
+  "specific_wait_months": 24,
+  "specific_wait_illnesses": ["cataract", "inguinal hernia", "knee replacement", "hysterectomy", "kidney stone", "renal calculus", "ureteric calculus", "nephrolithiasis"],
+  "accident_words": ["fracture", "accident", "injury", "burn", "trauma"],
+  "line_items": {
+    "room": ["room rent"],
+    "reduced_with_room": ["nursing charges", "doctor visit charges", "surgeon fees", "anaesthetist fees", "ot charges"],
+    "paid_in_full": ["pharmacy", "implants", "consumables", "diagnostics"],
+    "not_payable": ["admission kit", "toiletries", "attendant charges", "documentation charges", "gloves", "diet charges for attendant", "telephone charges", "cosmetic charges"]
+  },
+  "label_similarity": 0.85,
+  "approve_if_cut_at_most_percent": 5,
+  "gold_set_proves": {"approve_up_to": {"rupees": 2050, "percent": 1.54}, "partial_from_percent": 9.12}
+}

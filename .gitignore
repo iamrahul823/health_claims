@@ -1,0 +1,17 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Organisers' claims pack and gold answers: download it yourself
+/dataset/
+
+# Working notes, scans and model output kept on the laptop
+/research/
+/docs/project-reference.md
+/docs/step1-explainer/
+
+# Models and generated files
+*.gguf
+__pycache__/
+*.pyc

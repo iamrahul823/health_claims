@@ -43,6 +43,7 @@ class Claim:
     discharge: date | None = None
     claim_type: str = "hospitalisation"
     network: bool | None = None
+    problems: list[str] = field(default_factory=list)  # found while reading the pages, for example a missing file
 
 
 @dataclass
@@ -151,9 +152,9 @@ def waiting_period(claim: Claim, disease: Disease, settings=SETTINGS) -> tuple[s
     return None
 
 
-def tidy(claim: Claim, settings) -> tuple[Claim, list[str], bool]:
-    """Check the claim before any calculation. Returns the claim, the problems, and whether it can be calculated."""
-    problems, plan = [], str(claim.plan or "").strip().upper()
+def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
+    """Check the claim before any calculation. Returns the claim, the problems, the notes, and whether it can be calculated."""
+    problems, notes, plan = [], [], str(claim.plan or "").strip().upper()
     known = [p for p in settings["plans"] if p in re.findall(r"[A-Z]+", plan)]
     claim = replace(claim, plan=known[0] if len(known) == 1 else None)
     for name, label in (("plan", "policy plan"), ("sum_insured", "sum insured"), ("policy_start", "policy start date"), ("admission", "admission date")):
@@ -162,10 +163,10 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], bool]:
     if not claim.lines:
         problems.append("The bill has no lines")
     if problems:
-        return claim, problems, False
+        return claim, problems, notes, False
 
     if claim.admission < claim.policy_start:
-        return claim, [f"The patient was admitted on {claim.admission}, before the policy started on {claim.policy_start}"], False
+        return claim, [f"The patient was admitted on {claim.admission}, before the policy started on {claim.policy_start}"], notes, False
     if claim.date_of_birth is None and any("from_age" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
         problems.append("The date of birth is missing. The co-pay depends on the age")
     if claim.discharge and claim.discharge < claim.admission:
@@ -175,7 +176,13 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], bool]:
     rent = sum((l.amount for l in room), Decimal(0))
     if room:
         rate, days = claim.room_rate or None, claim.room_days or None
-        if not rate or not days:
+        nights = (claim.discharge - claim.admission).days if claim.discharge else 0
+        from_dates = not (rate and days) and nights > 0 and days in (None, nights) and rent % nights == 0 and rate in (None, rent / nights)
+        if from_dates:
+            # The bill does not print the rate or the days, but the dates give them.
+            rate, days = rent / nights, nights
+            notes.append(f"The bill does not show the room rate and days. The dates give {days} days, so the rate is {rupees(rate)} a day")
+        elif not rate or not days:
             problems.append("The room rate or the number of room days is missing")
             days = days or (int(rent / rate) if rate and rent >= rate else 1)
             rate = rate or rent / days
@@ -185,7 +192,7 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], bool]:
         if not claim.is_icu and any("icu" in squash(l.label) for l in room):
             problems.append("The bill has an ICU line, but the room is not marked as ICU")
         claim = replace(claim, room_rate=rate, room_days=days)
-    return claim, problems, True
+    return claim, problems, notes, True
 
 
 def copay_applies(when: dict, claim: Claim) -> bool:
@@ -199,8 +206,9 @@ def copay_applies(when: dict, claim: Claim) -> bool:
 
 def calculate(claim: Claim, settings=SETTINGS) -> Result:
     billed = sum((l.amount for l in claim.lines), Decimal(0))
-    claim, problems, can_calculate = tidy(claim, settings)
-    lines, steps, notes = [], [], []
+    claim, problems, notes, can_calculate = tidy(claim, settings)
+    problems += claim.problems
+    lines, steps = [], []
     if not can_calculate:
         lines = [LineResult(l.label, l.amount, Decimal(0), "Held for the officer. " + problems[0], "", l.page) for l in claim.lines]
         return finish(claim, billed, Decimal(0), lines, steps, notes, problems, settings)

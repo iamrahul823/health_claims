@@ -43,8 +43,8 @@ class Page:
 class Member:
     """The policy holder in the core system."""
     name: str
-    date_of_birth: date
-    sex: str
+    date_of_birth: date | None
+    sex: str | None
     policy: str
     policy_start: date
 
@@ -109,13 +109,13 @@ def identity_problems(page: Page, member: Member, day: date, settings) -> dict[s
         level = compare_name(page.patient, member.name, settings)
         if level:
             found["patient"] = level, f"The name is '{page.patient}'. The policy is for '{member.name}'"
-    if page.age is not None:
+    if page.age is not None and member.date_of_birth:
         right = age_on(member.date_of_birth, day)
         if abs(page.age - right) > settings["age_years_allowed"]:
             found["age"] = "red", f"The age is {page.age}. From the date of birth it is {right}"
-    if page.date_of_birth and page.date_of_birth != member.date_of_birth:
+    if page.date_of_birth and member.date_of_birth and page.date_of_birth != member.date_of_birth:
         found["date_of_birth"] = "red", f"The date of birth is {page.date_of_birth}. The core system has {member.date_of_birth}"
-    if page.sex and page.sex[0].upper() != member.sex[0].upper():
+    if page.sex and member.sex and page.sex[0].upper() != member.sex[0].upper():
         found["sex"] = "red", f"The sex is {page.sex}. The core system has {member.sex}"
     if page.policy and code(page.policy) != code(member.policy):
         found["policy"] = "red", f"The policy number is {page.policy}. The claim is for {member.policy}"

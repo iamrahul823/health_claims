@@ -18,3 +18,6 @@ __pycache__/
 
 # Names and policy numbers from the claims pack
 /tests/data/pages_60.json
+
+# Claims, page images and the database of a running server
+/data/

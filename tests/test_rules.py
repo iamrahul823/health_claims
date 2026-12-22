@@ -54,6 +54,19 @@ class EveryClaim(unittest.TestCase):
                 self.assertTrue(0 <= r.payable <= r.billed)
 
 
+class RoomWithoutRate(unittest.TestCase):
+    def test_the_dates_give_the_rate(self):
+        r = calculate(make(room_rate=None, room_days=None, discharge=date(2026, 10, 12)))
+        self.assertEqual((r.decision, r.payable), ("approve", 18600))
+        self.assertIn("2 days", r.notes[0])
+        r = calculate(make({"Room rent": 16000, "Nursing charges": 1600}, room_rate=None, room_days=None, discharge=date(2026, 10, 12)))
+        self.assertEqual((r.decision, r.payable), ("partial", 13200))  # 8,000 a day, the limit is 6,000
+
+    def test_rent_that_does_not_fit_the_dates_goes_to_the_officer(self):
+        for changes in (dict(discharge=date(2026, 10, 17)), dict(discharge=None), dict(room_rate=Decimal(5000), discharge=date(2026, 10, 12))):
+            self.assertEqual(calculate(make(**(dict(room_rate=None, room_days=None) | changes))).decision, "query", changes)
+
+
 class WaitingPeriod(unittest.TestCase):
     def test_one_day_before_24_months_is_rejected(self):
         r = calculate(make(diagnosis="Kidney stones", policy_start=date(2024, 10, 11)))

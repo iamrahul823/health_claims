@@ -6,14 +6,18 @@ AI reads the pages, ordinary code calculates the money, a person decides.
 
 ## What works today
 
-This is work in progress. The money rules and the fraud checks are finished. They are not connected to page reading yet.
+This is work in progress. A claim now goes from file links to a proposed decision without manual steps. There is no officer screen and no public server yet.
 
 | Part | State |
 |---|---|
 | Money rules (`starr/rules.py`) | Built. Matches all 20 claims in the official gold set on decision, payable amount, total and clauses |
 | Disease recognition (`starr/diseases.py`) | Built. Uses the ICD-10 code, the name and the operation |
 | Fraud checks (`starr/fraud.py`) | Built. Finds the 7 problem claims we identified in the 60 sample claims and flags no other |
-| Page reading, officer screen, core system adapter, test API | Not built yet |
+| Page reading (`starr/reader.py`, `starr/pages.py`) | Built. PaddleOCR reads the text, ordinary code finds the page type, fields and bill lines with their place on the page |
+| Core system adapter (`starr/core_system.py`) | Built. Policy lookup is in use. Sending a decision and reading its status work on the sandbox, but nothing in the application calls them yet |
+| Queue, retries, audit trail (`starr/pipeline.py`, `starr/store.py`) | Built |
+| Test API (`starr/api.py`) | Built |
+| Officer screen, file upload, clause explanations, handwritten Hindi, public server | Not built yet |
 
 ## How an amount is calculated
 
@@ -34,12 +38,38 @@ One value there is our assumption, because the policy does not give it. A claim 
 
 A red signal makes the claim a `query`. Small differences, such as one misread letter in a name, are notes for the officer.
 
-## Run the tests
+## When something goes wrong
 
-Python 3.13, with no packages to install.
+A failure on our side is never reported as fraud.
+
+| Problem | What happens |
+|---|---|
+| A dead link, a broken file or an unreadable page | The other pages are used, and the claim becomes a `query` with the reason |
+| A page seems to show fraud | It is read a second time at another size. If the two readings differ, the officer looks at it and no fraud flag is raised |
+| The core system loses the session, is busy or does not answer | New login and up to five more tries. After that the claim is a `query` |
+| The server stops during a claim | The claim goes back to the queue at the next start |
+| The same claim is sent twice | The first result is returned |
+| An error in our program | Three tries, then the status is `failed`, and the next claim continues |
+
+## Run the server
+
+Python 3.13. Copy `.env.example` to `.env` and fill it in.
+
+```
+python -m pip install -r requirements.txt -r requirements-reader.txt
+python -m uvicorn starr.api:app --env-file .env
+```
+
+The first claim takes longer, because the reading model must load. Use one server process: claims are handled in order of arrival, so that a duplicate is found on the later claim.
+
+## Run the tests
 
 ```
 python -m unittest -v
 ```
+
+The tests use a pretend reader and a pretend core system. They need `requirements.txt`, but not the reading model or the internet.
+
+On 22 December 2026, all 60 sample claims went through the test API with the real reading model and the SOAP sandbox. The 20 official claims were right on decision, amount and all five fields. A usual claim took 7 to 14 seconds with a GTX 1650 graphics card.
 
 The gold set test needs the challenge claims pack in `dataset/`, with `gold_set_20.json` directly inside. The two fraud tests on the 60 sample claims need page data made from the pack. Without these files those tests are skipped and the others still run. `tests/data/claims_60.json` holds the claim details we read from the pack.

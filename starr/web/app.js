@@ -129,7 +129,7 @@ async function claims() {
     }
     body.replaceChildren(h('div.row.names', { 'aria-hidden': true }, ['Patient', 'Proposal', 'Bill', 'To pay', 'Waiting'].map(t => h('span', {}, t))),
       ...list.slice(0, 300).map(c => h('a.row', { href: `#/claim/${c.number}`, 'data-n': c.number, onmouseenter: () => { clearTimeout(state.hover); state.hover = setTimeout(() => focus(c), 140); }, onfocus: () => focus(c) },
-        h('span.who', {}, h('b', {}, c.patient || c.claim_id), h('small', {}, [c.claim_id, c.diagnosis].filter(Boolean).join(', '))),
+        h('span.who', {}, h('b', {}, c.patient || c.claim_id), h('small', {}, [c.claim_id, c.claim_type === 'daycare' && 'Day care', c.diagnosis].filter(Boolean).join(', '))),
         h('span.state', {}, statusOf(c), c.flags.length && !c.final ? h('small.flag', {}, FLAG[c.flags[0]] + (c.flags.length > 1 ? ` and ${c.flags.length - 1} more` : '')) : null),
         h('span.num', {}, c.billed ? money(c.billed) : ''),
         h('span.num.pay', {}, c.final ? money(c.final_payable) : c.payable != null ? money(['query', 'reject'].includes(c.proposed) ? 0 : c.payable) : ''),

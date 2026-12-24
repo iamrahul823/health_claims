@@ -3,10 +3,13 @@
 Order: check the claim, then policy sections 3 to 6: waiting period, non-payable items, room limit,
 proportionate deduction, disease limit, co-pay, sum insured, rounding.
 Missing or conflicting information always gives "query". It is never paid without an officer.
+
+The admission date chooses the rules, not the day of the calculation. So a claim that waits in the queue keeps its own rules.
 """
 import hashlib
 import json
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -18,17 +21,35 @@ from starr.diseases import Disease, identify, squash
 FOLDER = Path(__file__).parent / "settings"
 SETTINGS = json.loads((FOLDER / "policy_rules.json").read_text(encoding="utf-8"))
 
+CHANGES = json.loads((FOLDER / "policy_rules_2027.json").read_text(encoding="utf-8"))
+CHANGED_FROM = date.fromisoformat(CHANGES["admitted_from"])
 
-def versions() -> dict[str, str]:
+
+def with_changes(old: dict, new: dict) -> dict:
+    out = deepcopy(old) | {k: v for k, v in new.items() if k not in ("about", "copay_for_every_plan")}
+    for plan in out["plans"].values():
+        plan["copays"].append(new["copay_for_every_plan"])
+    return out
+
+
+SETTINGS_2027 = with_changes(SETTINGS, CHANGES)
+
+
+def rules_for(admission: date | None) -> dict:
+    return SETTINGS_2027 if admission and admission >= CHANGED_FROM else SETTINGS
+
+
+def versions(admission: date | None = None) -> dict[str, str]:
     """Which rules made a result. The letters after the date come from the file itself, so a change is visible even when nobody changed the date."""
     out = {}
-    for name in ("policy_rules", "fraud_rules", "diseases"):
+    changed = ("policy_rules_2027",) if rules_for(admission) is SETTINGS_2027 else ()
+    for name in ("policy_rules", *changed, "fraud_rules", "diseases"):
         data = (FOLDER / f"{name}.json").read_bytes().replace(b"\r\n", b"\n")
         out[name] = f"{json.loads(data).get('version', '')} {hashlib.sha256(data).hexdigest()[:8]}".strip()
     return out
 
 
-VERSIONS = versions()  # read once, together with the rules, so both always belong together
+VERSIONS, VERSIONS_2027 = versions(), versions(CHANGED_FROM)  # read once, together with the rules, so both always belong together
 
 
 @dataclass
@@ -55,7 +76,8 @@ class Claim:
     icd: str = ""
     procedure: str = ""
     discharge: date | None = None
-    claim_type: str = "hospitalisation"
+    claim_type: str = "hospitalisation"  # nobody chose a type, so it is found from the pages. Otherwise 'inpatient' or 'daycare'
+    says_day_care: bool = False          # the discharge summary has the words "day care"
     network: bool | None = None
     problems: list[str] = field(default_factory=list)  # found while reading the pages, for example a missing file
 
@@ -87,6 +109,8 @@ class Result:
     steps: list[Step]
     clauses: list[str]
     notes: list[str]  # things the officer must look at
+    claim_type: str = "inpatient"
+    reason: str = ""  # the decision in two or three sentences
 
 
 def rupees(value) -> str:
@@ -166,6 +190,25 @@ def waiting_period(claim: Claim, disease: Disease, settings=SETTINGS) -> tuple[s
     return None
 
 
+def type_of(claim: Claim, settings) -> tuple[str, list[str], list[str]]:
+    """'inpatient' or 'daycare', with problems and notes. An officer's choice comes first."""
+    rule = settings.get("day_care")
+    if rule is None:  # the rules before 2027 have no day-care claims
+        return "inpatient", [], [f"Day care was chosen, but its rules start for admissions from {CHANGED_FROM}"] if claim.claim_type == "daycare" else []
+    if claim.claim_type in ("inpatient", "daycare"):
+        return claim.claim_type, [], []
+    nights = (claim.discharge - claim.admission).days if claim.discharge and claim.admission else None
+    if not claim.says_day_care and nights != 0:
+        return "inpatient", [], []
+    problems, notes = [], []
+    if nights is not None and nights > rule["most_nights"]:
+        problems.append(f"The discharge summary says day care, but the stay is {nights} nights. Choose the claim type")
+    text = squash(" ".join([claim.diagnosis or "", claim.procedure or ""] + [l.label for l in claim.lines]))
+    if not any(word in text for word in rule["procedures"]):
+        notes.append(f"This is a day-care claim, but no treatment from the day-care list was found (clause {rule['clause']})")
+    return "daycare", problems, notes
+
+
 def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
     """Check the claim before any calculation. Returns the claim, the problems, the notes, and whether it can be calculated."""
     problems, notes, plan = [], [], str(claim.plan or "").strip().upper()
@@ -183,16 +226,16 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
         return claim, [f"The patient was admitted on {claim.admission}, before the policy started on {claim.policy_start}"], notes, False
     if claim.date_of_birth is None and any("from_age" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
         problems.append("The date of birth is missing. The co-pay depends on the age")
-    if claim.claim_type not in settings["claim_types"]:
+    if claim.claim_type not in SETTINGS_2027["claim_types"]:
         problems.append(f"There are no rules for the claim type '{claim.claim_type}'")
     if claim.network is None and any("network" in c["when"] for c in settings["plans"][claim.plan]["copays"]):
-        problems.append("It is not known if the hospital is in the network. The co-pay depends on it")
+        problems.append("It is not known if the hospital is in the network. The co-pay depends on it, and the amount is without it")
     if claim.discharge and claim.discharge < claim.admission:
         problems.append("The discharge date is before the admission date")
 
     room = [l for l in claim.lines if line_group(l.label, settings) == "room"]
     rent = sum((l.amount for l in room), Decimal(0))
-    if room:
+    if room and claim.claim_type != "daycare":  # day care has no room stay
         rate, days = claim.room_rate or None, claim.room_days or None
         nights = (claim.discharge - claim.admission).days if claim.discharge else 0
         from_dates = not (rate and days) and nights > 0 and days in (None, nights) and rent % nights == 0 and rate in (None, rent / nights)
@@ -222,10 +265,16 @@ def copay_applies(when: dict, claim: Claim) -> bool:
     return all(getattr(claim, key) == when[key] for key in ("claim_type", "network") if key in when)
 
 
-def calculate(claim: Claim, settings=SETTINGS) -> Result:
+def calculate(claim: Claim, settings=None) -> Result:
+    settings = settings or rules_for(claim.admission)
     billed = sum((l.amount for l in claim.lines), Decimal(0))
-    claim, problems, notes, can_calculate = tidy(claim, settings)
-    problems += claim.problems
+    kind, type_problems, type_notes = type_of(claim, settings)
+    known_type = claim.claim_type in SETTINGS_2027["claim_types"]
+    claim, problems, notes, can_calculate = tidy(replace(claim, claim_type=kind) if known_type else claim, settings)
+    problems, notes = problems + type_problems + claim.problems, notes + type_notes
+    day_care = settings["day_care"] if kind == "daycare" else None
+    if day_care:
+        settings = settings | {"line_items": settings["line_items"] | {"day_care": day_care["items_paid_in_full"]}}
     lines, steps = [], []
     if not can_calculate:
         lines = [LineResult(l.label, l.amount, Decimal(0), "Held for the officer. " + problems[0], "", l.page) for l in claim.lines]
@@ -246,7 +295,7 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
     (problems if in_wait or limited or unknown else notes).extend(disease.doubts)
     if disease.groups & set(settings["excluded"]["for"]):
         problems.append(f"The treatment may be excluded (clause {settings['excluded']['clause']})")
-    if claim.discharge == claim.admission:
+    if claim.discharge == claim.admission and not day_care:
         notes.append("The stay is shorter than one day. Clause 1.1 needs 24 hours, except for day care")
 
     limit = room_limit(claim, settings)
@@ -260,6 +309,8 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
             problems.append(f"Check the bill line '{l.label}' ({rupees(l.amount)})")
         elif group == "not_payable":
             pay, reason, clause = Decimal(0), "Non-payable item", "5.1"
+        elif day_care and group in ("room", "reduced_with_room") and over_limit:
+            reason, clause = "Payable in full. A day-care claim has no room limit", day_care["clause"]
         elif group == "room" and over_limit:
             pay = min(l.amount, room_left)
             room_left -= pay
@@ -282,10 +333,22 @@ def calculate(claim: Claim, settings=SETTINGS) -> Result:
             if rule.get("per") == "eye" and payable > cap and re.search(r"both|bilateral|b/l|\bou\b|right and left|left and right", f"{claim.diagnosis} {claim.procedure}", re.I):
                 problems.append(f"Both eyes are mentioned. The limit is {rupees(cap)} per eye, and one eye was used")
             reduce_to(cap, f"{rule['for'].capitalize()} limit {rupees(cap)}", rule["clause"])
-    for copay in settings["plans"][claim.plan]["copays"]:
+    def sum_insured():
+        reduce_to(Decimal(claim.sum_insured), f"Sum insured {rupees(claim.sum_insured)}", "1.3")
+
+    if settings.get("sum_insured_before_copay"):
+        sum_insured()
+    before, used, most = payable, 0, settings.get("copay_most_percent", 100)
+    for copay in settings["plans"][claim.plan]["copays"]:  # percentages are added: 10% and 15% is 25% of the same amount
         if copay_applies(copay["when"], claim):
-            reduce_to(payable * (100 - copay["percent"]) / 100, f"Co-pay {copay['percent']}%", copay["clause"])
-    reduce_to(Decimal(claim.sum_insured), f"Sum insured {rupees(claim.sum_insured)}", "1.3")
+            percent = min(copay["percent"], most - used)
+            used += percent
+            text = f"{copay['name']}, co-pay {copay['percent']}%" if "name" in copay else f"Co-pay {copay['percent']}%"
+            if percent < copay["percent"]:
+                text += f". Only {percent}% is taken, because co-pay is {most}% at most in total"
+            reduce_to(before * (100 - used) / 100, text, copay["clause"])
+    if not settings.get("sum_insured_before_copay"):
+        sum_insured()
     return finish(claim, billed, payable, lines, steps, notes, problems, settings)
 
 
@@ -296,11 +359,34 @@ def finish(claim, billed, payable, lines, steps, notes, problems, settings) -> R
         decision = "query"
     elif total == 0:
         decision = "reject"
-    elif set(clauses) <= {"5.1"}:
+    elif set(clauses) - {settings.get("day_care", {}).get("clause")} <= {"5.1"}:  # the day-care clause cuts nothing
         decision = small_cut_decision(billed - payable, billed, notes, settings)
     else:
         decision = "partial"
-    return Result(decision, total, billed, lines, steps, clauses, problems + notes)
+    kind = claim.claim_type if claim.claim_type == "daycare" else "inpatient"
+    return Result(decision, total, billed, lines, steps, clauses, problems + notes, kind, reason_for(claim, kind, decision, total, billed, lines, steps, problems, settings))
+
+
+def reason_for(claim, kind, decision, total, billed, lines, steps, problems, settings) -> str:
+    """The decision in words, from the same numbers. It starts with the claim type and the rules that were used."""
+    if kind == "daycare":
+        out = [f"Day-care claim, no room limit (clause {settings['day_care']['clause']})."]
+    else:
+        out = ["Hospital stay."]
+    if settings.get("admitted_from"):
+        out.append(f"Rules for admissions from {settings['admitted_from']}.")
+    if decision == "query":
+        why = problems[0] if problems else "There is a fraud warning"
+        return " ".join(out + [f"An officer must look at it: {why.rstrip('.')}."])
+    cuts: dict[str, Decimal] = {}
+    for l in lines:
+        if l.payable < l.billed:
+            text = "Non-payable items" if l.clause == "5.1" else "Reduced with the room rent" if l.clause == "4.2" else l.reason
+            cuts[f"{text} (clause {l.clause})"] = cuts.get(f"{text} (clause {l.clause})", Decimal(0)) + l.billed - l.payable
+    for s in steps:
+        cuts[f"{s.reason} (clause {s.clause})"] = s.deducted
+    out.append(f"{rupees(total)} of {rupees(billed)} is payable.")
+    return " ".join(out + [f"{text}: {rupees(cut)} deducted." for text, cut in cuts.items()])
 
 
 def small_cut_decision(cut, billed, notes, settings) -> str:

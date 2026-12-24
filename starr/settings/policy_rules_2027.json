@@ -1,0 +1,19 @@
+{
+  "about": "Change request M7. Only what is different for claims with an admission date on or after 'admitted_from'. Everything else stays as in policy_rules.json, which was not changed.",
+  "version": "2026-12-24",
+  "admitted_from": "2027-01-01",
+  "claim_types": {"hospitalisation": "Find it from the pages", "inpatient": "Hospital stay", "daycare": "Day care"},
+  "day_care": {
+    "clause": "2027.1",
+    "most_nights": 1,
+    "procedures": ["cataract", "phaco", "dialysis", "chemotherap", "lithotrips", "tonsillectom", "endoscop", "gastroscop", "colonoscop", "bronchoscop", "cystoscop"],
+    "items_paid_in_full": ["day care charges", "day care room charges", "day care bed charges", "dialysis charges", "chemotherapy charges", "chemotherapy drugs", "lithotripsy charges", "endoscopy charges", "colonoscopy charges", "procedure charges"]
+  },
+  "copay_for_every_plan": {"percent": 15, "clause": "2027.2", "name": "Hospital outside the network", "when": {"network": false}},
+  "copay_most_percent": 30,
+  "sum_insured_before_copay": true,
+  "clause_texts": {
+    "2027.1": "Day-care procedures. A treatment finished in under 24 hours that the policy pays without the usual 24-hour hospitalisation rule: cataract surgery, dialysis, chemotherapy, lithotripsy (kidney stones), tonsillectomy and endoscopic procedures. Room-rent capping and its proportionate deduction do not apply to day-care claims. Non-payables (clause 5.1), waiting periods, the cataract sub-limit and co-pay still apply.",
+    "2027.2": "Treatment at a non-network hospital. A claim from a hospital outside Starr's network carries a 15% co-pay. It is applied after all other deductions, on top of any age co-pay, and never above 30% co-pay in total."
+  }
+}

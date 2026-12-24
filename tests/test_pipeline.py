@@ -330,7 +330,7 @@ class Api(PipelineCase):
                     break
                 self.assertIn(r["status"], ("queued", "processing"))
                 time.sleep(0.05)
-            self.assertEqual(set(r["result"]), {"decision", "payable_amount", "fields", "fraud_flags"})
+            self.assertEqual(set(r["result"]), {"decision", "payable_amount", "fields", "fraud_flags", "claim_type"})
             self.assertEqual(r["result"]["decision"], "approve")
             self.assertEqual(sum(e["action"] == "processing started" for e in self.store.events("H/1")), 1)
             self.assertEqual(requests.get(site + "/api/eval/claims/none").status_code, 404)

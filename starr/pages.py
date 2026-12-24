@@ -46,6 +46,7 @@ class PageRead:
     lines: list[Line] = field(default_factory=list)
     boxes: dict[str, list] = field(default_factory=dict)  # field name -> where it is on the page
     text: str = ""
+    day_care: bool = False  # a discharge summary with the words "day care"
 
 
 # ---------- rows ----------
@@ -295,6 +296,9 @@ def room_of(text: str) -> tuple[Decimal | None, int | None]:
 
 HOSPITAL = re.compile(r"hospital|clinic|nursing\s*home|medical|health\s*care|healthcare|centre|center|institute", re.I)
 
+DAY_CARE = re.compile(r"day\s*-?\s*care", re.I)
+NOT_DAY_CARE = re.compile(r"\b(?:not|non|no)\b[\w\s-]{0,12}day\s*-?\s*care|day\s*-?\s*care\s*[:\-]?\s*no\b", re.I)
+
 
 def read_page(file: str, words: list[dict]) -> PageRead:
     rows = rows_of([w | {"text": w.get("english", w["text"])} for w in words])
@@ -337,9 +341,11 @@ def read_page(file: str, words: list[dict]) -> PageRead:
                 **{name: read_date(value) for name, value in dates.items()}, bad_dates=bad_dates, procedure=f.get("procedure"),
                 bill_no=f.get("bill_no"), room_rate=rate, room_days=days, lines=[(l.label, l.amount) for l in lines], printed_total=total)
     diagnosis = f.get("diagnosis")
+    # The name of the hospital does not count ("Lotus Day Care Centre"), and "Day care: No" does not either.
+    day_care = kind == "discharge" and any(DAY_CARE.search(t) and not NOT_DAY_CARE.search(t) for t in texts if t != hospital)
     return PageRead(page, re.sub(r"\s*\(.*", "", diagnosis).strip() if diagnosis else None,
                     read_code(f.get("icd")) or read_code(diagnosis), f.get("procedure", ""),
-                    bool(re.search(r"\bicu|intensive|\bccu", f.get("room", ""), re.I)), lines, boxes, text)
+                    bool(re.search(r"\bicu|intensive|\bccu", f.get("room", ""), re.I)), lines, boxes, text, day_care)
 
 
 def join_bills(reads: list[tuple[PageRead, list[dict]]]) -> list[PageRead]:

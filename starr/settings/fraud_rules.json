@@ -1,5 +1,6 @@
 {
-  "version": "2026-12-22",
+  "version": "2026-12-24",
+  "test_api_accepts_dates_until": "2027-12-31",
   "name_red_below": 0.87,
   "name_word_red_below": 0.84,
   "name_short_word_red_below": 0.6,

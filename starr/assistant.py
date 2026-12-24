@@ -46,6 +46,7 @@ def result_lines(result: dict) -> list[str]:
     f, policy = result.get("fields", {}), result.get("policy") or {}
     out = [f"Proposed decision: {result['decision']}. Billed {money(f.get('total_billed') or 0)}. Payable {money(result.get('payable_amount') or 0)}",
            f"Patient {f.get('patient_name')}. Admitted {f.get('admission_date')}, discharged {f.get('discharge_date')}. Diagnosis: {f.get('diagnosis')}"]
+    out += [f"Why: {result['reason'].replace('₹', 'Rs ').replace(',', '')}"] if result.get("reason") else []
     warnings = list(dict.fromkeys(s["message"] for s in result.get("signals", []) if s["level"] == "red"))
     out += [f"WARNING, a problem found on this claim: {w}" for w in warnings] or ["No problem was found by the fraud checks"]
     for field, title in (("patient", "patient name"), ("age", "age"), ("admission", "admission date"), ("discharge", "discharge date")):

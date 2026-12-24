@@ -27,18 +27,44 @@ This is work in progress. An officer can upload a claim, check every number agai
 
 ## How an amount is calculated
 
-The claim is checked first. Missing or conflicting information gives `query`, never a payment without an officer. Then the rules run in a fixed order: waiting period, non-payable items, room limit, proportionate deduction, disease limit, co-pay, sum insured. No AI is involved, so the same claim always gives the same answer.
+The claim is checked first. Missing or conflicting information gives `query`, never a payment without an officer. Then the rules run in a fixed order: waiting period, non-payable items, room limit, proportionate deduction, disease limit, co-pay, sum insured. From 2027 the sum insured comes before the co-pay. No AI is involved, so the same claim always gives the same answer.
 
-Limits, percentages and item names are in `starr/settings/policy_rules.json`, separate from the code.
+Limits, percentages and item names are in `starr/settings/policy_rules.json`, separate from the code. The changes for admissions from 1 January 2027 are in `policy_rules_2027.json`.
 
 One value there is our assumption, because the policy does not give it. A claim is approved instead of marked partial when non-payable items are the only cut and they are at most 5% of the bill.
+
+## Change request: day care and hospitals outside the network
+
+For admissions from 1 January 2027, a day-care claim has no room limit, and a hospital outside the network brings a 15% co-pay, with at most 30% co-pay in total. The admission date chooses the rules, so a claim that is already in the queue keeps the rules of its own date. The [changelog](CHANGELOG.md) lists every change and the points we had to decide.
+
+Ten new claims were drawn as scanned pages and sent through the test API with the real page reader, the SOAP sandbox and a GTX 1650 graphics card. The expected amounts were worked out by hand. We made these claims ourselves, so they show that the new rules work, not how well we read unknown layouts.
+
+| 24 December 2026 | Before | After |
+|---|---:|---:|
+| New claims fully right | 0 of 10 | 10 of 10 |
+| Decision right | 1 of 10 | 10 of 10 |
+| Amount right (one is a query without a fixed amount) | 3 of 9 | 9 of 9 |
+| Claim type right | not reported | 10 of 10 |
+| Claims with a false fraud flag | 10 of 10 | 0 of 10 |
+| Official claims fully right | 20 of 20 | 20 of 20 |
+| 60 sample claims with any changed value | | 0 |
+
+The false flags came from the date check: the new rules need dates that are still in the future today. On the test API such a date is now a note for testing, up to 31 December 2027. Uploads by an officer keep the fraud flag.
+
+The last two rows use the page text that was saved on 22 December and run it through both versions of the code. The page reader did not change. The tenth claim was compared in the same way for the "before" column.
+
+To repeat the ten claims, start the server with `STARR_EVAL_API=1` and `STARR_ALLOW_LOCAL_FILES=1` (only on your own computer), then run:
+
+```
+python evals/change_request.py http://127.0.0.1:8000
+```
 
 ## How fraud is found
 
 | Flag | Raised when |
 |---|---|
 | `duplicate_bill` | The bill number is already in an earlier claim, at least 80% of the amounts match an earlier bill from the same hospital, a short bill of the same person and days is equal, or the same patient was already in hospital on those days |
-| `impossible_dates` | Discharge before admission, a day that does not exist, room days that do not fit the dates, a bill from before the admission, a future date, admission before the policy started, or pages that disagree on the dates |
+| `impossible_dates` | Discharge before admission, a day that does not exist, room days that do not fit the dates, a bill from before the admission, a future date (on the test API only a note, see above), admission before the policy started, or pages that disagree on the dates |
 | `total_mismatch` | The lines do not add up to the last printed total, the room rent is not rate times days, or two copies of a bill differ |
 | `name_age_mismatch` | Another name, age, sex, date of birth or policy number on any page |
 

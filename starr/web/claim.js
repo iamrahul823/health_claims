@@ -64,7 +64,7 @@ export async function claimView(number, { every }) {
       const next = row.nextElementSibling;
       if (next?.classList.contains('quote')) { next.remove(); b.setAttribute('aria-expanded', 'false'); return; }
       const label = row.querySelector('.name').textContent;
-      row.after(h('blockquote.quote', {}, h('p', {}, text), h('cite', {}, `Clause ${number}, ${planName(r.policy?.plan)} policy wording`),
+      row.after(h('blockquote.quote', {}, h('p', {}, text), h('cite', {}, number.startsWith('2027') ? `Clause ${number}, approved change for admissions from 1 January 2027` : `Clause ${number}, ${planName(r.policy?.plan)} policy wording`),
         state.me.assistant ? h('button.explain', { onclick: () => { turn('ask'); talk.send(`Explain why clause ${number} changes "${label}" in this claim.`); } }, 'Explain this for this claim') : null));
       b.setAttribute('aria-expanded', 'true');
     } }, `Clause ${number}`);
@@ -191,14 +191,17 @@ export async function claimView(number, { every }) {
       h('p.lead', {}, [c.claim_id, r.policy && `${planName(r.policy.plan)}, sum insured ${money(r.policy.sum_insured)}`, r.fields.admission_date && `${day(r.fields.admission_date)} to ${day(r.fields.discharge_date)}`].filter(Boolean).join('. ')))),
     h('div.verdict', {}, h('div', {}, h('span', {}, 'Billed'), h('b', {}, money(billed))), h('div', {}, h('span', {}, 'Not payable'), h('b', {}, money(billed - (r.payable_amount || 0)))), h('div.pay', {}, h('span', {}, zero && r.decision === 'query' ? 'Payable if the query is resolved' : 'To pay'), h('b', {}, money(r.payable_amount)))),
     h('div.tabs.views', {}, tabsOf), review, letter.el, talk.el, panel);
+  const type = { daycare: 'Day care', inpatient: 'Hospital stay' }[r.claim_type], chosen = r.work && r.work.facts.claim_type !== 'hospitalisation';
+  const whose = r.work?.facts.network_from, remembered = whose && whose !== 'this claim' ? `Answered before for this hospital by ${whose}` : null;
   review.append(...[
+    r.reason ? h('section', {}, h('h2', {}, 'Why this proposal'), h('p.reason', {}, nice(r.reason))) : null,
     warnings.length ? h('section', {}, h('h2', {}, warnings.length === 1 ? 'Check one thing first' : `Check ${warnings.length} things first`), h('ul.warnings', {}, warnings)) : null,
     h('section', {}, h('h2', {}, 'Bill'), h('p.small', {}, 'Choose a line to see it on the paper.'), h('div.bill', {}, lines, afterLines, h('div.line.total', {}, h('span.name', {}, 'To pay'), h('span'), h('span'), h('span.num', {}, money(r.payable_amount)))), canFix && r.pages.some(p => p.kind === 'bill') ? h('button.fix.add', { onclick: () => fix({ newLine: (r.pages.find(p => p.kind === 'bill' && p.lines.length) || r.pages.find(p => p.kind === 'bill')).file }) }, 'Add a line that was missed') : null),
     h('section', {}, h('h2', {}, 'What the pages say'), h('dl.knowns', {}, facts)),
     r.work ? h('section', {}, h('h2', {}, 'Papers and facts'), h('dl.knowns', {},
       h('div.known', {}, h('dt', {}, 'Papers'), h('dd', {}, h('b', {}, r.missing.length ? r.missing.map(m => `${KIND[m.kind]} ${m.sure ? 'is missing' : 'is not here'}`).join('. ') : 'All papers of clause 7.1 are here'), h('span.from', {}, decided ? null : h('button.fix', { onclick: () => addReply(c, number, fresh) }, 'Add pages')))),
-      [['network', 'Network hospital', { true: 'Yes', false: 'No' }[r.work.facts.network] || 'Not known'], ['claim_type', 'Claim type', state.me.claim_types[r.work.facts.claim_type] || r.work.facts.claim_type]].map(([f, label, v]) =>
-        h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, v), h('span.from', {}, canFix ? h('button.fix', { 'aria-label': `Correct ${label.toLowerCase()}`, onclick: () => fix({ field: f, label, on: [] }) }, 'Correct') : null)))))) : null,
+      [['network', 'Network hospital', { true: 'Yes', false: 'No' }[r.work.facts.network] || 'Not known', remembered], ['claim_type', 'Claim type', type || state.me.claim_types[r.work.facts.claim_type], type && (chosen ? 'Chosen by a person' : 'Found from the pages')]].map(([f, label, v, from]) =>
+        h('div.known', {}, h('dt', {}, label), h('dd', {}, h('b', {}, v, from ? h('small', {}, from) : null), h('span.from', {}, canFix ? h('button.fix', { 'aria-label': `Correct ${label.toLowerCase()}`, onclick: () => fix({ field: f, label, on: [] }) }, 'Correct') : null)))))) : null,
     hints.length ? h('section', {}, h('h2', {}, 'Good to know'), h('ul.hints', {}, hints.map(s => h('li', {}, nice(s.message), ' ', s.files.filter(f => pages.has(f)).slice(0, 2).map(f => { const b = h('button.source', { onclick: () => show(f, boxFor(s, pages.get(f)), b) }, KIND[pages.get(f).kind]); return b; }))))) : null,
     history].filter(Boolean));
   turn('review');

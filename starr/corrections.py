@@ -10,7 +10,7 @@ from decimal import Decimal
 from starr.diseases import read_code
 from starr.pages import Line, PageRead, read_amount
 from starr.pipeline import Work
-from starr.rules import SETTINGS
+from starr.rules import SETTINGS_2027
 
 DATES = ("admission", "discharge", "page_date", "date_of_birth")
 WHOLE = {"age": 120, "room_days": 365}  # the largest value that makes sense
@@ -37,7 +37,7 @@ def read_value(field: str, text: str, today: date):
     if field in FACTS:
         if field == "network" and text in ("yes", "no", ""):
             return {"yes": True, "no": False}.get(text)
-        if field == "claim_type" and text in SETTINGS["claim_types"]:
+        if field == "claim_type" and text in SETTINGS_2027["claim_types"]:
             return text
         raise NotPossible("Choose one of the values in the list")
     if not text:
@@ -99,6 +99,8 @@ def correct(work: Work, change: dict, today: date) -> dict:
     if name in FACTS:
         value = read_value(name, change["value"], today)
         old, work.facts[name] = work.facts[name], value
+        if name == "network":
+            work.facts["network_from"] = "this claim"  # so an earlier answer for the hospital does not replace it
         return finish(work, "", name, old, value)
     n = next((n for n, r in enumerate(work.reads) if r.page.file == page), None)
     if n is None:

@@ -171,8 +171,9 @@ def any_day(text: str) -> bool:
         return False
 
 
-def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
-    signals = []
+def check_dates(claim: ClaimPages, today: date, test_until: date | None = None) -> list[Signal]:
+    """'test_until' is only set for the test API: the change request M7 can be tested only with dates that are still in the future."""
+    last_day, signals, future = max(today, test_until or today), [], []
     red = lambda message, *files: signals.append(Signal("red", "impossible_dates", message, list(files)))
     amber = lambda message, *files: signals.append(Signal("amber", "", message, list(files)))
     for p in claim.pages:
@@ -190,12 +191,17 @@ def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
         if p.admission and p.admission < claim.member.policy_start:
             red(f"Admission {p.admission} is before the policy started on {claim.member.policy_start}", p.file)
         for label, day in (("admission", p.admission), ("discharge", p.discharge), ("page", p.page_date)):
-            if day and day > today:
+            if day and today < day <= last_day:
+                future.append((day, p.file))
+            elif day and day > last_day:
                 red(f"The {label} date {day} is in the future", p.file)
         if p.kind == "bill" and p.page_date and p.admission and p.page_date < p.admission:
             red(f"The bill date {p.page_date} is before admission {p.admission}", p.file)
         elif p.kind == "bill" and p.page_date and p.discharge and p.page_date < p.discharge:
             amber(f"The bill date {p.page_date} is before discharge {p.discharge}. It may be an interim bill", p.file)
+    if future:  # one note for the whole claim
+        amber(f"The claim has dates in the future, up to {max(d for d, _ in future)}. This is only a note, for testing: the change request applies to "
+              f"admissions from 1 January 2027, so the test API accepts dates up to {last_day}", *dict.fromkeys(f for _, f in future))
     with_dates = [p for p in claim.pages if p.kind in ("bill", "discharge")]
     came, left = [p for p in with_dates if p.admission], [p for p in with_dates if p.discharge]
     if came and left:
@@ -211,7 +217,7 @@ def check_dates(claim: ClaimPages, today: date) -> list[Signal]:
     period = stay(claim)
     if period:
         for p in claim.pages:
-            if p.kind in ("prescription", "lab") and p.page_date and p.page_date <= today and not period[0] <= p.page_date <= period[1]:
+            if p.kind in ("prescription", "lab") and p.page_date and p.page_date <= last_day and not period[0] <= p.page_date <= period[1]:
                 amber(f"The {p.kind} date {p.page_date} is outside the stay ({period[0]} to {period[1]})", p.file)
     return signals
 
@@ -334,10 +340,10 @@ def check_treatment(claim: ClaimPages) -> list[Signal]:
     return []
 
 
-def check(claim: ClaimPages, earlier: list[ClaimPages], today: date, second: dict[str, Page] | None = None, settings=SETTINGS) -> list[Signal]:
+def check(claim: ClaimPages, earlier: list[ClaimPages], today: date, second: dict[str, Page] | None = None, settings=SETTINGS, test_until: date | None = None) -> list[Signal]:
     """Run all checks. 'second' holds another reader's result for a page, by file name."""
     period = stay(claim)
-    signals = (check_identity(claim, second or {}, period[0] if period else today, settings) + check_dates(claim, today)
+    signals = (check_identity(claim, second or {}, period[0] if period else today, settings) + check_dates(claim, today, test_until)
                + check_totals(claim, settings) + check_duplicates(claim, earlier, settings) + check_hospital(claim, settings) + check_treatment(claim))
     return sorted(signals, key=lambda s: s.level != "red")
 

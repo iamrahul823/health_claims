@@ -40,7 +40,6 @@ class EvalClaim(BaseModel):
     policy_number: str = Field(min_length=1, max_length=100)
     files: list[Annotated[str, Field(max_length=4000)]] = Field(min_length=1, max_length=200)
     network: bool | None = None
-    claim_type: str = Field("hospitalisation", max_length=40)  # not in the brief: the usual type when it is not sent
 
 
 def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
@@ -94,7 +93,7 @@ def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
             p = request.app.state.pipeline
             if p.store.run("SELECT COUNT(*) AS n FROM claims WHERE status='queued'")[0]["n"] >= MOST_WAITING:
                 raise HTTPException(429, "Too many claims are waiting. Try again later")
-            p.store.add(claim.claim_id, claim.policy_number.strip(), {"files": claim.files, "network": claim.network, "claim_type": claim.claim_type, "policy_number": claim.policy_number.strip()})
+            p.store.add(claim.claim_id, claim.policy_number.strip(), {"files": claim.files, "network": claim.network, "claim_type": "hospitalisation", "policy_number": claim.policy_number.strip()})
             p.wake.set()
             base = os.environ.get("STARR_PUBLIC_URL") or str(request.base_url)
             return {"status_url": f"{base.rstrip('/')}/api/eval/claims/{quote(claim.claim_id, safe='')}"}
@@ -106,7 +105,7 @@ def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
                 raise HTTPException(404, "This claim was not received")
             result = json.loads(claim["result"]) if claim["status"] == "ready" else None
             return {"status": claim["status"],
-                    "result": {k: result[k] for k in ("decision", "payable_amount", "fields", "fraud_flags")} if result else None}
+                    "result": {k: result[k] for k in ("decision", "payable_amount", "fields", "fraud_flags")} | {"claim_type": result.get("claim_type", "inpatient")} if result else None}
 
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
     return app

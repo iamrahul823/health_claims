@@ -9,6 +9,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from starr.diseases import squash
+
 MAX_ATTEMPTS = 3
 
 TABLES = """
@@ -52,6 +54,9 @@ CREATE TABLE IF NOT EXISTS questions (         -- what officers asked the assist
 CREATE TABLE IF NOT EXISTS letters (           -- exactly what was printed or copied
     id INTEGER PRIMARY KEY, claim_id TEXT NOT NULL, round INTEGER NOT NULL, officer TEXT NOT NULL, at TEXT NOT NULL,
     kind TEXT NOT NULL, language TEXT NOT NULL, letter TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hospitals (         -- in the network or not, as an officer answered it
+    name TEXT PRIMARY KEY, shown TEXT NOT NULL, network INTEGER NOT NULL, officer TEXT NOT NULL, at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS letters_claim ON letters (claim_id);
 CREATE INDEX IF NOT EXISTS questions_claim ON questions (claim_id);
@@ -171,6 +176,22 @@ class Store:
         self.run("UPDATE claims SET status='failed', step='' WHERE status='processing' AND attempts>=?", MAX_ATTEMPTS)
         self.run("UPDATE claims SET status='queued', step='' WHERE status='processing'")
         return len(rows)
+
+    # Only an exactly equal name counts: "City Care" and "City Cure" can be two hospitals, and the answer is worth 15%.
+    def hospital(self, name: str | None) -> dict | None:
+        row = next(iter(self.run("SELECT * FROM hospitals WHERE name=?", squash(name))), None) if name else None
+        return dict(row) | {"network": bool(row["network"])} if row else None
+
+    def remember_hospital(self, name: str | None, network: bool, officer: str, claim_id: str):
+        if not squash(name):
+            return
+        with self.lock:
+            old = self.hospital(name)
+            if old and old["network"] == network:
+                return
+            self.run("INSERT INTO hospitals (name, shown, network, officer, at) VALUES (?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET shown=excluded.shown, "
+                     "network=excluded.network, officer=excluded.officer, at=excluded.at", squash(name), name, int(network), officer, now())
+            self.log(claim_id, officer, "hospital network remembered", hospital=name, network=network, before=old["network"] if old else None)
 
     # A claim can be sent again with new files while it is in work. The check on 'request' keeps the old result out.
     def progress(self, claim, step):

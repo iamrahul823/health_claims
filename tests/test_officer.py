@@ -154,7 +154,7 @@ class Work(OfficerCase):
             self.assertEqual(send(**good | {"payable": 23341}).status_code, 422)
             self.assertEqual(send(**good | {"payable": -1}).status_code, 422)
             self.assertEqual(send(**good | {"decision": "reject"}).status_code, 422)
-            with mock.patch("starr.officer.clauses", return_value={"2.1": "In-patient treatment"}):
+            with mock.patch("starr.officer.clauses_for", return_value={"2.1": "In-patient treatment"}):
                 self.assertIn("clause", send(**good | {"clause": ""}).json()["detail"])
                 self.assertEqual(send(**good).status_code, 200)
             e = [e for e in self.store.events("A1") if e["action"] == "proposal changed"][0]["detail"]

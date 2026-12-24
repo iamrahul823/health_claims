@@ -58,6 +58,6 @@
     "4.3": {"en": "Limit for cataract surgery", "hi": "मोतियाबिंद ऑपरेशन की सीमा"},
     "5.1": {"en": "This item is not covered", "hi": "यह मद कवर नहीं है"},
     "5.2": {"en": "This treatment is excluded", "hi": "यह इलाज पॉलिसी में शामिल नहीं है"},
-    "6.1": {"en": "Your share of the cost (co-payment)", "hi": "खर्च में आपका हिस्सा (सह-भुगतान)"}
+    "2027.1": {"en": "Day-care treatment: no room rent limit applies", "hi": "डे-केयर इलाज: कमरे के किराए की सीमा लागू नहीं"}, "2027.2": {"en": "Your share for a hospital outside our network (co-payment)", "hi": "नेटवर्क से बाहर के अस्पताल के लिए आपका हिस्सा (सह-भुगतान)"}, "6.1": {"en": "Your share of the cost (co-payment)", "hi": "खर्च में आपका हिस्सा (सह-भुगतान)"}
   }
 }

@@ -19,8 +19,8 @@ from starr.core_system import CoreError
 from starr.corrections import NotPossible, second_person
 from starr.local_model import ModelError
 from starr.pipeline import INDIA
-from starr.policy_text import clauses
-from starr.rules import SETTINGS as RULES
+from starr.policy_text import clauses_for
+from starr.rules import SETTINGS_2027 as RULES
 from starr.store import now
 
 REASONS = {
@@ -105,7 +105,7 @@ def summary(row) -> dict:
             "source": row["source"], "received_at": row["received_at"], "ready_at": row["ready_at"], "patient": fields.get("patient_name"),
             "diagnosis": fields.get("diagnosis"), "billed": fields.get("total_billed"), "proposed": result.get("decision"), "payable": result.get("payable_amount"),
             "flags": result.get("fraud_flags", []), "checks": len(to_check(result)), "pages": [{"file": p["file"], "kind": p["kind"]} for p in result.get("pages", [])],
-            "plan": (result.get("policy") or {}).get("plan"), "final": row["final"], "final_payable": row["final_payable"], "officer": row["officer"],
+            "plan": (result.get("policy") or {}).get("plan"), "claim_type": result.get("claim_type"), "final": row["final"], "final_payable": row["final_payable"], "officer": row["officer"],
             "decided_at": row["decided_at"], "sent": row["sent"], "reference": row["reference"]}
 
 
@@ -145,7 +145,7 @@ def claim(number: int, request: Request, user: dict = Depends(person)):
                     page["width"], page["height"] = picture.size
             except HTTPException:
                 page["width"] = page["height"] = 0
-        words = clauses((result.get("policy") or {}).get("plan") or "")
+        words = clauses_for(result)
     history = [e | {"hash": e["hash"][:12]} for e in store.events(row["claim_id"])]
     decision = next(iter(store.run("SELECT * FROM decisions WHERE claim_id=? AND round=?", row["claim_id"], row["round"])), None)
     return summary(row) | {"round": row["round"], "result": result, "clauses": words, "events": history, "to_check": to_check(result or {}), "second_person": second_person(result or {}), "decision": dict(decision) if decision else None,
@@ -195,7 +195,7 @@ def page_words(request: Request, number: int, result: dict) -> dict:
 
 def claim_lines(request: Request, row, text: str) -> dict:
     result = json.loads(row["result"])
-    return assistant.sources(result, clauses((result.get("policy") or {}).get("plan") or ""), page_words(request, row["number"], result), text)
+    return assistant.sources(result, clauses_for(result), page_words(request, row["number"], result), text)
 
 
 @router.post("/claims/{number}/ask/prepare")
@@ -363,7 +363,7 @@ def decide(number: int, body: Decision, request: Request, user: dict = Depends(p
     left = [x for x in to_check(result) if x not in body.checked]
     if left:
         raise HTTPException(422, f"Look at this first: {left[0]}")
-    known = clauses((result.get("policy") or {}).get("plan") or "")
+    known = clauses_for(result)
     if changed and body.decision != "query" and body.payable < proposed[1] and known and body.clause not in known:
         raise HTTPException(422, "Add a policy clause. You cannot pay less without one")
     # An officer recommends a rejection. It goes to the core system only after a supervisor agrees.
@@ -481,7 +481,7 @@ def make_letter(number: int, body: Letter, request: Request, user: dict = Depend
             raise HTTPException(422, "Choose at least one thing to ask for, or write it yourself")
         if letters.needs_words(kind, result, decision) and len(body.extra.strip()) < 10:
             raise HTTPException(422, "You changed the proposal. Explain it to the patient in your own words")
-    known = clauses((result.get("policy") or {}).get("plan") or "")
+    known = clauses_for(result)
     text = letters.letter(kind, body.language, {k: row[k] for k in ("claim_id", "policy_number", "reference")}, result, known, str(datetime.now(INDIA).date()), chosen, body.extra, decision)
     if body.save:
         store = store_of(request)

@@ -23,7 +23,7 @@ from starr.handwriting import Handwriting, unsure
 from starr.local_model import CARD
 from starr.pages import Line, PageRead, date_parts, join_bills, read_page
 from starr.reader import ReaderError
-from starr.rules import SETTINGS as RULES, VERSIONS, BillLine, Claim, calculate, rupees
+from starr.rules import CHANGED_FROM, SETTINGS as RULES, VERSIONS, VERSIONS_2027, BillLine, Claim, calculate, rupees
 from starr.store import MAX_ATTEMPTS, Store, now
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
@@ -183,7 +183,7 @@ def build_claim(policy: dict | None, facts: dict, reads: list[PageRead], flags: 
     p, policy = bill.page, policy or {}
     return Claim(plan=policy.get("plan"), sum_insured=policy.get("sum_insured"), date_of_birth=policy.get("date_of_birth"), policy_start=policy.get("policy_start"),
                  admission=admission, discharge=discharge, diagnosis=medical.diagnosis, icd=medical.icd, procedure=medical.procedure,
-                 room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=facts["network"], claim_type=facts["claim_type"], fraud_flags=flags, problems=problems,
+                 room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=facts["network"], claim_type=facts["claim_type"], says_day_care=any(r.day_care for r in summaries), fraud_flags=flags, problems=problems,
                  lines=[BillLine(l.label, l.amount, l.page) for l in bill.lines])
 
 
@@ -242,7 +242,7 @@ class Work:
 
 def page_out(r: PageRead, by_hand="") -> dict:
     return {"file": r.page.file, "kind": r.page.kind, "fields": {k: v for k, v in asdict(r.page).items() if k not in ("file", "kind", "lines")}
-            | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes, "is_icu": r.is_icu, "by_hand": by_hand}
+            | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes, "is_icu": r.is_icu, "day_care": r.day_care, "by_hand": by_hand}
 
 
 def work_from(result: dict) -> Work:
@@ -252,7 +252,7 @@ def work_from(result: dict) -> Work:
         lines = [Line(l["label"], Decimal(l["amount"]), l["page"], l["box"]) for l in p["lines"]]
         fields = {k: v for k, v in p["fields"].items() if k not in ("diagnosis", "icd")}
         page = page_from(fields | {"file": p["file"], "kind": p["kind"], "lines": [(l.label, l.amount) for l in lines] if p["kind"] == "bill" else []})
-        reads.append(PageRead(page, p["fields"]["diagnosis"], p["fields"]["icd"], p["fields"]["procedure"] or "", p["is_icu"], lines, p["boxes"]))
+        reads.append(PageRead(page, p["fields"]["diagnosis"], p["fields"]["icd"], p["fields"]["procedure"] or "", p["is_icu"], lines, p["boxes"], day_care=p.get("day_care", False)))
     return Work(reads, {p["file"]: p["by_hand"] for p in result["pages"] if p["by_hand"]}, {k: page_from(p) for k, p in saved["second"].items()},
                 [Trouble(**x) for x in saved["problems"]], saved["notes"], saved["facts"], saved["corrections"], saved["first"])
 
@@ -263,6 +263,10 @@ def missing_documents(reads: list[PageRead]) -> list[dict]:
     tests = any("diagnostic" in l.label.lower() or "investigation" in l.label.lower() or "laborator" in l.label.lower() for r in reads for l in r.lines)
     out = [{"kind": k, "sure": True} for k in rule["always"] if k not in kinds]
     return out + [{"kind": k, "sure": False} for k in rule["when_tests_are_billed"] if tests and k not in kinds]
+
+
+def hospital_name(result: dict) -> str | None:
+    return next((p["fields"]["hospital"] for p in result["pages"] if p["kind"] in ("bill", "discharge") and p["fields"].get("hospital")), None)
 
 
 # ---------- the pipeline ----------
@@ -398,11 +402,12 @@ class Pipeline:
         reads = [hindi_name(x, member, notes) if work.by_hand.get(x.page.file) == "hindi" and (x.page.file, "patient") not in fixed else x for x in work.reads]
         earlier = [from_evidence(e) for e in self.store.earlier(claim)]
         today, hand_problems = self.today(), []
+        test_until = day(fraud.SETTINGS["test_api_accepts_dates_until"]) if claim["source"] == "api" else None
 
         def look():
             pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])
             hand_problems.clear()
-            return pages, by_hand_is_no_proof(fraud.check(pages, earlier, today, work.second), work.by_hand, hand_problems)
+            return pages, by_hand_is_no_proof(fraud.check(pages, earlier, today, work.second, test_until=test_until), work.by_hand, hand_problems)
 
         pages, signals = look()
         doubtful = {f for s in signals if s.level == "red" and s.flag != "duplicate_bill" for f in s.files}
@@ -425,16 +430,26 @@ class Pipeline:
         for r in reads:
             if no_total(r) and not any(p.page == r.page.file and p.field == "printed_total" for p in problems):
                 texts.append(f"The printed total on page {r.page.file} was not found, so the bill lines could not be checked against it")
+        network_notes = self.network_of(claim, work.facts, fraud.hospital_of(pages))
         our = build_claim(policy, work.facts, reads, fraud.flags(signals), texts)
         result = calculate(our)
         done("money rules")
         answer = {"decision": result.decision, "payable_amount": result.payable, "fields": fields_of(our, pages), "fraud_flags": our.fraud_flags,
                   "lines": [asdict(l) for l in result.lines], "steps": [asdict(s) for s in result.steps], "clauses": result.clauses,
-                  "notes": result.notes + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds or {}, "versions": VERSIONS,
+                  "claim_type": result.claim_type, "reason": result.reason, "notes": result.notes + network_notes + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds or {}, "versions": VERSIONS_2027 if our.admission and our.admission >= CHANGED_FROM else VERSIONS,
                   "missing": missing_documents(reads), "pages": [page_out(r, work.by_hand.get(r.page.file, "")) for r in reads],
                   "work": {"second": {k: asdict(p) for k, p in work.second.items()}, "problems": [asdict(p) for p in problems], "notes": notes, "facts": work.facts,
                            "corrections": work.corrections, "first": work.first}}
         return answer, to_evidence(pages)
+
+    def network_of(self, claim, facts: dict, hospital: str | None) -> list[str]:
+        """When the claim does not say it, use what an officer answered before for this hospital. 'network_from' shows whose answer it is."""
+        known = self.store.hospital(hospital)
+        if facts["network"] is None and known and "network_from" not in facts:
+            facts["network"], facts["network_from"] = known["network"], f"{known['officer']}, {known['at'][:10]}"
+        elif claim["source"] == "upload" and known and facts["network"] not in (None, known["network"]):
+            return [f"{hospital} was recorded as {'a network' if known['network'] else 'a non-network'} hospital by {known['officer']}. This claim says the opposite"]
+        return []
 
     def correct(self, row, change: dict, user: str) -> dict:
         """One correction by an officer. Nothing is read again, so the answer comes at once."""
@@ -452,9 +467,17 @@ class Pipeline:
         result, evidence = self.judge(row, work, policy, problem, before["seconds"])
         if not self.store.replace_result(row, result, evidence):
             raise LookupError
+        if entry["field"] == "network" and work.facts["network"] is not None:
+            self.store.remember_hospital(hospital_name(result), work.facts["network"], user, row["claim_id"])
         self.store.log(row["claim_id"], user, "value corrected", page=entry["page"], field=entry["field"], old=entry["old"], new=entry["new"], reason=entry["reason"],
                        decision=result["decision"], payable=result["payable_amount"], fraud_flags=result["fraud_flags"], rules=result["versions"])
         return entry
+
+    def learn_network(self, claim, request, result):
+        """An officer said it during the upload. The test API never teaches anything, and an earlier answer is not replaced here."""
+        if claim["source"] == "upload" and request.get("network") is not None and not self.store.hospital(hospital_name(result)):
+            officer = next((e["actor"] for e in self.store.events(claim["claim_id"]) if e["action"] == "received"), "an officer")
+            self.store.remember_hospital(hospital_name(result), request["network"], officer, claim["claim_id"])
 
     def one(self) -> bool:
         """Take one claim from the queue. Returns False when the queue is empty."""
@@ -474,8 +497,9 @@ class Pipeline:
                 self.store.finish(claim, "failed", {"error": f"{type(error).__name__}: {error}"})
             return True
         self.store.finish(claim, "ready", result, evidence)
+        self.learn_network(claim, json.loads(claim["request"]), result)
         self.store.log(claim_id, "system", "decision proposed", decision=result["decision"], payable=result["payable_amount"], rules=result["versions"],
-                       fraud_flags=result["fraud_flags"], clauses=result["clauses"], notes=result["notes"], seconds=result["seconds"])
+                       fraud_flags=result["fraud_flags"], claim_type=result["claim_type"], reason=result["reason"], clauses=result["clauses"], notes=result["notes"], seconds=result["seconds"])
         return True
 
     def run(self):

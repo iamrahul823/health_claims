@@ -70,7 +70,7 @@ class OnTheSite(OfficerCase):
 
     def test_a_decision_letter_explains_every_cut(self):
         text = bill(total="23,840.00").replace("TOTAL", "Gloves  500.00\nTOTAL")
-        with mock.patch("starr.officer.clauses", return_value=CLAUSES), self.site({"bill_p1": text, "sum_p1": SUMMARY}) as site:
+        with mock.patch("starr.officer.clauses_for", return_value=CLAUSES), self.site({"bill_p1": text, "sum_p1": SUMMARY}) as site:
             n, s = self.ready_claim(), self.log_in(site)
             checks = s.get(f"{site}/api/claims/{n}").json()["to_check"]
             self.assertEqual(s.post(f"{site}/api/claims/{n}/decision", json={"round": 1, "decision": "partial", "payable": 23340, "checked": checks, "reason_code": "limit", "reason": "Company rule for gloves"}).status_code, 200)
@@ -82,7 +82,7 @@ class OnTheSite(OfficerCase):
 
     def test_the_table_of_an_unchanged_decision(self):
         text = bill(total="23,840.00").replace("TOTAL", "Gloves  500.00\nTOTAL")
-        with mock.patch("starr.officer.clauses", return_value=CLAUSES), self.site({"bill_p1": text, "sum_p1": SUMMARY}) as site:
+        with mock.patch("starr.officer.clauses_for", return_value=CLAUSES), self.site({"bill_p1": text, "sum_p1": SUMMARY}) as site:
             n, s = self.ready_claim(), self.log_in(site)
             r = self.make(s, site, n, language="hi").json()
             t = next(p["table"] for p in r["parts"] if "table" in p)

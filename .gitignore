@@ -16,7 +16,8 @@
 __pycache__/
 *.pyc
 
-# Names and policy numbers from the claims pack
+# Read from the claims pack
+/tests/data/claims_60.json
 /tests/data/pages_60.json
 
 # Claims, page images and the database of a running server

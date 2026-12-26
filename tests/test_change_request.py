@@ -48,6 +48,7 @@ class TheDateChoosesTheRules(unittest.TestCase):
         self.assertEqual((r.claim_type, r.payable), ("inpatient", 40500))
         self.assertIn("start for admissions from 2027-01-01", " ".join(r.notes))
 
+    @unittest.skipUnless(READ, "needs the claims pack")
     def test_every_sample_claim_with_and_without_a_network_answer(self):
         for cid, d in READ.items():
             c = from_file(d)

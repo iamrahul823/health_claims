@@ -10,7 +10,8 @@ from pathlib import Path
 from starr.rules import SETTINGS, BillLine, Claim, calculate, line_group
 
 ROOT = Path(__file__).parent.parent
-READ = json.loads((ROOT / "tests/data/claims_60.json").read_text(encoding="utf-8"))
+READ_FILE = ROOT / "tests/data/claims_60.json"  # what we read from the claims pack, not stored in this repository
+READ = json.loads(READ_FILE.read_text(encoding="utf-8")) if READ_FILE.exists() else {}
 GOLD_FILE = ROOT / "dataset/gold_set_20.json"  # from the claims pack, not stored in this repository
 GOLD = json.loads(GOLD_FILE.read_text(encoding="utf-8")) if GOLD_FILE.exists() else []
 
@@ -32,7 +33,7 @@ def make(lines=None, **changes) -> Claim:
     return Claim(**(base | changes), lines=[BillLine(k, Decimal(str(v)), "p1") for k, v in lines.items()])
 
 
-@unittest.skipUnless(GOLD, "put the claims pack in dataset/ to run this test")
+@unittest.skipUnless(GOLD and READ, "needs the claims pack")
 class OfficialAnswers(unittest.TestCase):
     def test_all_20(self):
         self.assertEqual(len(GOLD), 20)
@@ -43,6 +44,7 @@ class OfficialAnswers(unittest.TestCase):
                                  (g["decision"], g["payable_amount"], g["total_billed"], g["policy_clauses"]))
 
 
+@unittest.skipUnless(READ, "needs the claims pack")
 class EveryClaim(unittest.TestCase):
     def test_money_adds_up_and_every_line_has_a_reason(self):
         for cid, d in READ.items():

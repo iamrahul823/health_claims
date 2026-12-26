@@ -53,6 +53,26 @@ class Shapes(unittest.TestCase):
         self.assertEqual(r.page.printed_total, 16200)
 
 
+    def test_a_ledger_with_a_running_balance_over_two_pages(self):
+        first = page(["Date", "Particulars", "Voucher", "Charge", "Balance"], ["06/10/2026", "ICU bed charges (rate 9,000 per day)", "41249", "9,000", "9,000"], ["07/10/2026", "Room rent (rate 4,500 per day)", "41252", "4,500", "13,500"],
+                     ["08/10/2026", "Room rent (rate 4,500 per day)", "41255", "4,500", "18,000"], ["08/10/2026", "Nursing charges", "41258", "2,400", "20,400"], [None, "Carried forward to page 2", None, None, "20,400"], x=(60, 200, 660, 860, 1000))
+        second = page(["Date", "Particulars", "Voucher", "Charge", "Balance"], [None, "Brought forward from page 1", None, None, "20,400"], ["08/10/2026", "Medicines", "41261", "6,300", "26,700"], ["08/10/2026", "Laboratory tests", "41264", "1,150", "27,850"],
+                      ["08/10/2026", "Telephone charges", "41267", "210", "28,060"], ["TOTAL BILL", None, None, None, "28,060"], x=(60, 200, 660, 860, 1000))
+        second.page.file = "b"
+        whole = pages.join_bills([(second, []), (first, [])])
+        bill = next(r for r in whole if r.page.kind == "bill")
+        self.assertEqual((amounts(bill), bill.page.printed_total), ([9000, 4500, 4500, 2400, 6300, 1150, 210], 28060))
+        self.assertEqual([(int(rate), days) for _, rate, days in bill.rooms], [(9000, 1), (4500, 1), (4500, 1)])
+
+    def test_a_page_total_and_the_bill_goes_on(self):
+        r = page(["Service", None, "Rate", "Amount"], ["Room rent", "9 days", "2,900", "26,100"], ["Nursing charges", "1", "9,900", "9,900"], ["Pharmacy", "1", "46,870", "46,870"], [None, None, None, "Page total Rs 82,870"])
+        self.assertEqual((amounts(r), r.page.printed_total, r.page.room_days), ([26100, 9900, 46870], None, 9))
+
+    def test_rate_and_amount_a_little_lower_than_the_name(self):
+        r = page(["Room rent - deluxe", "5"], [None, None, "14,000", "70,000"], ["Nursing care charges", "1"], [None, None, "9,000", "9,000"], ["Medicines", "1"], [None, None, "24,380", "24,380"], ["TOTAL BILL AMOUNT", None, None, "1,03,380"])
+        self.assertEqual((amounts(r), r.page.printed_total), ([70000, 9000, 24380], 103380))
+
+
 class NoHiding(unittest.TestCase):
     def test_a_changed_total_is_still_seen(self):
         r = page(["Bed charges", None, None, "13,500"], ["Nursing care", None, None, "2,400"], ["Medicines", None, None, "18,640"], ["Grand Total", None, None, "24,540"])

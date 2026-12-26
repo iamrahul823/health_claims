@@ -57,6 +57,7 @@ def clean(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.replace("₹", "Rs ").replace("×", "x").replace("：", ":"))
     text = text.encode("ascii", "ignore").decode().strip()
     text = re.sub(r"(?<=[a-z])(?=[A-Z][a-z]+\s*:)", " ", text)  # "NaiduCollected:" is a name joined to the next label
+    text = re.sub(r"(?<=[A-Za-z])0{1,2}(?=[a-z])", lambda m: "o" * len(m[0]), text)  # "R00m"
     text = re.sub(r"\bSTH[\dOoIl]{7}\b", lambda m: "STH" + re.sub("[Oo]", "0", re.sub("[Il]", "1", m[0][3:])), text)  # a policy number ends with 7 digits
     text = re.sub(r"^((?:age\W*)?\d)/$", r"\g<1>1", text, flags=re.I) if re.match("age", text, re.I) else text  # "Age 3/" is 31, written by hand
     text = re.sub(r"(?<=[-/.])(20\d\d|\d\d)(?=\d\d:\d\d)", r"\1 ", text)  # "14-JUL-2621:05" is 14 July 26 at 21:05
@@ -213,7 +214,8 @@ BOTH_LANGUAGES = re.compile(r"\W*(?:\w\W*)?[(/]\s*([A-Za-z][A-Za-z ]+)\)?\s*[:\-
 
 
 LOOKS_RIGHT = {  # a value that cannot belong to its label is the next heading. The value then stands below: "Illness | What was done"
-    "policy": re.compile(r"\d\D?\d\D?\d\D?\d"),
+    "policy": re.compile(r"(?:\d\D?){5}"),
+    "bill_no": re.compile(r".*\d"),
     "age_sex": re.compile(r"\D{0,8}\d{1,3}(?![\d,.]*\d)|\s*(?:male|female|[mf])\b", re.I),
     "age": re.compile(r"\D{0,8}\d{1,3}(?![\d,.]*\d)"),
     "patient": re.compile(r"[^\d:]*[A-Za-z]{2}"),
@@ -222,7 +224,7 @@ LOOKS_RIGHT = {  # a value that cannot belong to its label is the next heading. 
 
 GLUED = {"diagnosis": re.compile(r"\s*(?:(?i:final|provisional|primary|clinical)\s*)?(?:Diagnosis|DIAGNOSIS)\s*(?=[A-Z])(.{4,})"),
          "procedure": re.compile(r"\s*(?i:operation|procedure|surgery)\s*/\s*(?i:treatment)\s*(?=[A-Z])(.{4,})"),
-         "bill_no": re.compile(r"\s*(?:Bill|BILL|Invoice)\s+([A-Z][A-Z0-9/-]*\d[A-Z0-9/-]*)")}
+         "bill_no": re.compile(r"\s*(?:(?i:final|tax)\s+)?(?:Bill|BILL|Invoice)\s+([A-Z][A-Z0-9/-]*\d[A-Z0-9/-]*)")}
 
 
 def looks_right(name: str, text: str) -> bool:
@@ -230,7 +232,7 @@ def looks_right(name: str, text: str) -> bool:
         return bool(date_parts(text))
     if name == "patient":
         text = re.split(r"[\d,/(]", text)[0]  # "Anita Menon 37 years / Female, sample of ..."
-    if name == "patient" and (OPERATION.search(text) or len(text.split()) > 8):
+    if name == "patient" and (OPERATION.search(text) or len(text.split()) > 8 or re.search(r"\b(?:amount|rate|charges?|qty|particulars)\b", text, re.I)):  # the heading of a table beside it
         return False
     if name in ("patient", "diagnosis") and WHOLE_BOX.fullmatch(text) or name == "patient" and line_group(text):
         return False
@@ -375,6 +377,25 @@ def room_of(text: str) -> tuple[Decimal | None, int | None]:
     return (Decimal(rate[1].replace(",", "")) if rate else None, int(next(g for g in days.groups() if g)) if days else None)
 
 
+ICU = re.compile(r"\bi\.?c\.?c?\.?u\b|intensive|\bccu\b", re.I)
+
+
+def rooms_in_text(text: str, lines: list[Line]) -> list[tuple[str, Decimal, int]]:
+    """'ICU @ Rs 12,500/day x 2 + Single room @ Rs 6,250/day x 4', for two room lines of the bill. Rate x days must be exactly the
+    amount of its line, and ICU goes with ICU. Otherwise nothing is returned."""
+    stated = [(p, *room_of(p)) for p in re.split(r"\s\+\s|;|\s(?:and|&)\s", text)]
+    left, out = [l for l in lines if line_group(l.label) == "room"], []
+    if len(stated) < 2 or len(stated) != len(left) or not all(rate and days for _, rate, days in stated):
+        return []
+    for name, rate, days in stated:
+        fits = [l for l in left if l.amount == rate * days and bool(ICU.search(l.label)) == bool(ICU.search(name))]
+        if not fits:
+            return []
+        out.append((fits[0].label, rate, days))
+        left.remove(fits[0])
+    return out
+
+
 # ---------- the whole page ----------
 
 HOSPITAL = re.compile(r"hospital|clinic|nursing\s*home|medical|health\s*care|healthcare|centre|center|institute", re.I)
@@ -390,7 +411,7 @@ def read_page(file: str, words: list[dict]) -> PageRead:
     text = "\n".join(texts)
     kind = kind_of(text)
     table = any_layout.read_bill(rows, file)
-    proved = bool(table) and bool(table.total) and table.total == sum(l.amount for l in table.lines)
+    proved = bool(table) and (table.part or bool(table.total) and table.total == sum(l.amount for l in table.lines))
     if re.search(r"\bestimate\b|quotation|pro\s*-?\s*forma", "\n".join(texts[:8]), re.I):
         kind, table, proved = "other", None, False  # what the hospital expected is not a bill
     if table and (proved or CARRIED.search(text)) and sum(line_group(l.label) is not None for l in table.lines) >= 3:
@@ -401,6 +422,8 @@ def read_page(file: str, words: list[dict]) -> PageRead:
             if m := label.match(item.text):
                 f[name], boxes[name] = m[1].strip(), item.box
                 break
+    if exact := re.match(r"STH\d{7}\b", f.get("policy") or ""):  # "STH2402183 Page 1 of 2"
+        f["policy"] = exact[0]
     if "bill_no" in f:  # "SK/1983 PRINTED 24-OCT-26": the number ends before the next word
         f["bill_no"] = re.split(r"\s+(?=[A-Za-z]{3})", f["bill_no"])[0]
 
@@ -427,6 +450,8 @@ def read_page(file: str, words: list[dict]) -> PageRead:
         lines, total, total_box, room = bill_table(rows, file) if kind == "bill" else ([], None, None, None)
         sure = all(is_item(l.label) for l in lines)
         if lines and total and total == sum(l.amount for l in lines) and sum(line_group(l.label) == "room" for l in lines) < 2:
+            if room is None and proved and len(table.rooms) == 1 and table.rooms[0][2] > 1:  # 1 x the amount can be the number of the row
+                room = table.rooms[0][1:]
             table = None  # the usual reader has a bill that adds up
         kind = any_layout.kind_from_content(text, table, seen_dates) if kind == "other" else kind
         if table and kind == "bill":
@@ -434,6 +459,8 @@ def read_page(file: str, words: list[dict]) -> PageRead:
             if proved or not lines or not total and (table.total or len(table.lines) >= len(lines)):
                 lines, total, total_box, sure = table.lines, table.total, table.total_box, table.sure
                 room = table.rooms[0][1:] if len(table.rooms) == 1 else room if proved else None
+        if kind == "bill" and not rooms and (stated := rooms_in_text(f.get("room", ""), lines)):
+            rooms = stated
         if total_box and kind == "bill":
             boxes["printed_total"] = total_box
         if kind != "bill":
@@ -468,6 +495,8 @@ def read_page(file: str, words: list[dict]) -> PageRead:
             rate, days = room
         if not (rate and days):
             rate, days = room_in_form(rows, lines) or (rate, days)
+        if len({(r, bool(ICU.search(label))) for label, r, _ in rooms}) > 1:  # two kinds of room: each has its own rate and days
+            rate, days = None, sum(d for _, _, d in rooms)
     dates = {"admission": f.get("admission"), "discharge": f.get("discharge"), "page_date": f.get(when) if kind in ("bill", "prescription", "lab") else None}
     if kind not in ("bill", "discharge"):  # "from" and "to" on a card or a lab report are not the stay
         dates = {k: v if k == "page_date" or k not in seen_dates or v != seen_dates[k][0] else None for k, v in dates.items()}
@@ -488,7 +517,7 @@ def read_page(file: str, words: list[dict]) -> PageRead:
 def join_bills(reads: list[tuple[PageRead, list[dict]]]) -> list[PageRead]:
     """A long bill can run over two pages. The first page then has no final total. Put the lines together."""
     out, open_bill = [], None
-    reads = sorted(reads, key=lambda r: bool(BROUGHT.search(r[0].text)))  # the second page of a bill can be the first file
+    reads = sorted(reads, key=lambda r: bool(BROUGHT.search(r[0].text) or r[0].page.kind == "bill" and re.search(r"page\s*2\s*(?:of|/)", r[0].text, re.I)))  # the second page of a bill can be the first file
     for read, words in reads:
         p = read.page
         same_file = open_bill and p.file.rsplit("_p", 1)[0] == open_bill.page.file.rsplit("_p", 1)[0]

@@ -2,34 +2,45 @@
 
 Measured on 26 December 2026 on the live version: one Google Cloud server in Mumbai with four processors, 15 GB of memory and no graphics card.
 
-On new claims in the style of the challenge, the program was right on all 24 at the first try. With other bill designs it was right on 9 of 12 and sent the other 3 to an officer. No claim in this test was paid or rejected wrongly. Handwritten Hindi is still the weak part: half of those claims needed an officer.
+On new claims in the style of the challenge, the program was right on 46 of 50 at the first try and sent the other 4 to an officer. With other bill designs it was right on 16 of 26 and sent 10 to an officer. None of the 76 claims was paid or rejected wrongly. Handwritten Hindi is still the weak part: half of those claims needed an officer.
 
 ## New claims, first try
 
-An AI agent wrote 36 claims with 175 pages. It had the policy, a guide and pages from five sample claims, but not our code or the official answers. A second agent solved them from the pages alone and agreed with every decision, amount and warning. We saved the first score before we changed anything.
+AI agents wrote 76 claims in two rounds, 36 and then 40. They had the policy, a guide and pages from five sample claims, but not our code or the official answers. For each round a second agent solved the claims from the pages alone and agreed with every decision, amount and warning. We saved each first score before we changed anything.
 
-| 36 claims, first try on the live server | Claims | Right | To an officer | Wrong |
+| First try on the live server | Claims | Right | To an officer | Paid or rejected wrongly |
 |---|---:|---:|---:|---:|
-| In the style of the challenge | 24 | 24 | 0 | 0 |
-| Plain tables | 6 | 6 | 0 | 0 |
-| Other designs: ledger, cash memo, Hindi, filled in by hand | 6 | 3 | 3 | 0 |
+| Round 1, style of the challenge | 24 | 24 | 0 | 0 |
+| Round 1, other designs | 12 | 9 | 3 | 0 |
+| Round 2, style of the challenge | 26 | 22 | 4 | 0 |
+| Round 2, other designs | 14 | 7 | 7 | 0 |
+| **Both rounds** | **76** | **62** | **14** | **0** |
+
+Of the 14 claims that went to an officer, 4 also had a false fraud warning, all in round 2 with a new bill design.
 
 | Also measured | Result |
 |---|---:|
-| Planted problems found | 7 of 7, no false warnings |
-| Admitted in 2027, with the changed rules | 4 of 6 right, 2 to an officer |
-| Fields right: name, both dates, diagnosis, total | 175 of 180 |
-| Median time for a claim | 24 s |
+| Planted problems found | 15 of 15 |
+| Admitted in 2027, with the changed rules | 9 of 15 right, 6 to an officer |
+| Fields right: name, both dates, diagnosis, total | 371 of 380 |
+| Median time for a claim | 24 s and 25 s |
 
-The three claims that went to an officer, and what we repaired:
+What went wrong, and what we repaired:
 
-- **The same room printed again for each day.** The program counted the room limit for one day only, so its amount was too low. This was a mistake in our calculation.
-- **"Lithotripsy (ESWL) procedure"** was not recognised as a day-care treatment.
-- **A diagnosis on a Hindi page** was missed, because the reader lost the Hindi word before "(Diagnosis)".
+| Round | Cause | Kind |
+|---|---|---|
+| 1 | The same room printed again for each day: the limit was counted for one day | Calculation |
+| 1 | "Lithotripsy (ESWL) procedure" not recognised as a day-care treatment | Item name |
+| 1 | The Hindi word before "(Diagnosis)" was lost | Reading |
+| 2 | ICU and ward on one bill, with both rates in one line of text | Reading |
+| 2 | "Procedure charges", "CT angiography" and "Dialyser" not recognised | Item name |
+| 2 | A bill over two pages with a page total or a running balance | Reading, false warning |
+| 2 | Text from the next column taken for the name or the policy number | Reading, false warning |
+| 2 | The next dialysis of the same patient called a copy of the last one | Fraud check, false warning |
 
-After the repairs all 36 are right, but they are no longer unseen. The test has one weakness: the writing agent could see the titles of our working notes, though not their content or the code.
+After the repairs all 76 are right, but they are no longer unseen.
 
-Two of the five field differences are deliberate. When the printed discharge date is before the admission, we give the admission date plus the room days, as the official answer to CLM016 does.
+Three limits of this test. In round 1 the writing agent could see the titles of our working notes, though not their content or the code. In round 2, four claims used an invented person who was in hospital on the same days in an older test set, so the server also called them duplicates; we count them as compared only with their own set. And three of the nine field differences are deliberate: when the printed discharge date is before the admission, we give the admission date plus the room days, as the official answer to CLM016 does.
 
 ## Sample claims from the challenge pack
 

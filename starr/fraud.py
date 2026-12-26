@@ -225,7 +225,7 @@ def check_dates(claim: ClaimPages, today: date, test_until: date | None = None) 
 
 
 def room_lines(page: Page) -> list[Decimal]:
-    return [a for label, a in page.lines if re.search(r"room|icu", label, re.I)]
+    return [a for label, a in page.lines if re.search(r"room|icu", label, re.I) and not re.search(r"procedure|operat|theat|\bot\b", label, re.I)]
 
 
 def check_totals(claim: ClaimPages, settings) -> list[Signal]:
@@ -278,6 +278,9 @@ def share_of_equal_amounts(a: Page, b: Page) -> tuple[float, int]:
     return same / max(len(a.lines), len(b.lines), 1), same
 
 
+REPEATED = re.compile(r"dialy|chemo|radiother|radiation|transfusion", re.I)
+
+
 def check_duplicates(claim: ClaimPages, earlier: list[ClaimPages], settings) -> list[Signal]:
     """Compare with claims that arrived before this one. The caller gives them in order of arrival."""
     signals, mine = [], [p for p in claim.pages if p.kind == "bill"]
@@ -286,6 +289,8 @@ def check_duplicates(claim: ClaimPages, earlier: list[ClaimPages], settings) -> 
             continue  # the same claim sent again
         x, y = stay(claim), stay(old)
         person = compare_name(patient(claim), patient(old), settings) != "red"
+        # Dialysis is done again and again: two visits of one day each, on different days, with almost the same bill.
+        next_visit = bool(person and x and y and x[0] == x[1] and y[0] == y[1] and x != y and all(any(REPEATED.search(l) for p in c.pages for l, _ in p.lines) for c in (claim, old)))
         found = {}
         for a in mine:
             for b in (p for p in old.pages if p.kind == "bill"):
@@ -296,7 +301,7 @@ def check_duplicates(claim: ClaimPages, earlier: list[ClaimPages], settings) -> 
                     found.setdefault("red" if hospital or not (a.hospital and b.hospital) or share == 1 and many else "amber", (f"Bill {a.bill_no} is already in claim {old.claim_id}", a.file))
                 elif hospital and share >= settings["same_bill_share"]:
                     # A short bill can be equal by chance, for example two cataract packages. Not for one person on the same days.
-                    level = "red" if many or share == 1 and same >= 2 and person and x and x == y else "amber"
+                    level = "amber" if next_visit and code(a.bill_no) and code(b.bill_no) else "red" if many or share == 1 and same >= 2 and person and x and x == y else "amber"
                     found.setdefault(level, (f"{share:.0%} of the amounts are the same as {bill_name(b)} in claim {old.claim_id}{', with another bill number' if a.bill_no and b.bill_no else ''}", a.file))
                 elif hospital and share >= settings["same_bill_note_share"] and same >= 3 and person:  # different people often have equal fixed prices
                     found.setdefault("amber", (f"{share:.0%} of the amounts are the same as {bill_name(b)} in claim {old.claim_id}. Compare the two bills", a.file))

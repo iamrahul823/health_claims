@@ -1,5 +1,20 @@
 # Changelog
 
+## 26 December 2026: 40 more new claims
+
+### What changed
+
+- **ICU and ward on one bill:** each has its own rate, days and limit, also when both stand in one line of text. When both are cut by the same share there is no question for the officer.
+- **Bills over two pages:** a page is accepted when its items add up to its page total or to the amount carried forward. This also works for a ledger with a running balance.
+- **Side panels:** text from the next column is no longer taken for the patient's name or the policy number.
+- **Item names:** angiography, dialyser and tubing are known. A "procedure charge" is paid, unless the room is above its limit. Then an officer decides, because the policy does not say if it is reduced.
+- **Repeated treatment:** the next dialysis or chemotherapy of the same patient, on another day and with another bill number, is a note and not a duplicate.
+- **Test claims:** each set of test claims is compared only with itself.
+
+### Result
+
+On 40 new claims, 29 were right on the first try and 11 went to an officer, 4 of them with a false fraud warning. After the repairs all 40 are right. The saved pages of all earlier claims and the 60 sample claims gave the same decisions and warnings as before. One amount changed, on a claim that goes to an officer either way.
+
 ## 26 December 2026: 36 new claims, and test claims on the live site
 
 ### What changed

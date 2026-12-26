@@ -208,6 +208,8 @@ class Store:
 
     def earlier(self, claim) -> list[dict]:
         """For the duplicate check. Sample claims are compared only with each other: a real claim must never be called a copy of a sample."""
-        return [json.loads(r["evidence"]) for r in
-                self.run("SELECT evidence FROM claims WHERE number<? AND evidence IS NOT NULL AND (source='sample')=? ORDER BY number",
-                         claim["number"], claim["source"] == "sample")]
+        rows = self.run("SELECT claim_id, evidence FROM claims WHERE number<? AND evidence IS NOT NULL AND (source='sample')=? ORDER BY number",
+                        claim["number"], claim["source"] == "sample")
+        if claim["source"] == "sample":  # each set of samples uses the same invented people again, so a set is compared only with itself
+            rows = [r for r in rows if r["claim_id"].rstrip("0123456789") == claim["claim_id"].rstrip("0123456789")]
+        return [json.loads(r["evidence"]) for r in rows]

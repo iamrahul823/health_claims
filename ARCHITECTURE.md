@@ -10,9 +10,9 @@ The [README](README.md) says what the program does and how well. This page expla
 
 ## From files to a proposal
 
-1. The files go into a queue, and claims are handled in order of arrival. A duplicate bill is therefore found on the later claim. Sample claims (`starr/samples.py`) wait behind all others and are compared only with each other, so they cannot make a new claim look like a duplicate.
+1. The files go into a queue, and claims are handled in order of arrival. A duplicate bill is therefore found on the later claim. Sample claims (`starr/samples.py`) wait behind all others and are compared only with their own set, so they cannot make a new claim look like a duplicate.
 2. PaddleOCR reads each page and returns the text with its position.
-3. Code finds the page type, the fields and the bill lines by their labels. For an unknown layout it tries whole columns of amounts and accepts one when the items add up to the printed total. It never leaves out a single line to make the sum fit, because that would hide a wrong total.
+3. Code finds the page type, the fields and the bill lines by their labels. For an unknown layout it tries whole columns of amounts and accepts one when the items add up to the printed total. A page of a longer bill is accepted when its items add up to its page total or to the amount carried forward. It never leaves out a single line to make the sum fit, because that would hide a wrong total.
 4. The policy comes from the core system. It is requested while the pages are being read, to save time.
 5. The fraud checks compare the pages with each other, with the policy and with earlier claims.
 6. The rules run in a fixed order: waiting period, non-payable items, room limit, proportionate deduction, disease limit, co-pay, sum insured. From 2027 the sum insured comes before the co-pay, because the change request puts the co-pay after all other deductions.

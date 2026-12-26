@@ -31,6 +31,7 @@ class Bill:
     total_box: list | None
     rooms: list                    # (label, rate, days) of every room line where the numbers prove it
     sure: bool                     # every line was understood, so a wrong sum is on the paper and not in our reading
+    part: bool = False             # one page of a longer bill, and its items add up to the total of this page
 
 
 # ---------- cells ----------
@@ -134,6 +135,9 @@ def with_next_line(rows: list[list[Cell]]) -> list[list[Cell]]:
         alone = [c for c in row if c.kind != "count"]
         if (len(alone) == 1 and alone[0].kind == "amount" and any(c.kind == "text" for c in before) and not any(c.kind == "date" or c.kind == "amount" and not serial(c, before) and c.right > alone[0].x for c in before)
                 and alone[0].x > min(c.x for c in before if c.kind == "text") + 2 * alone[0].height):
+            out[-1] = sorted(before + row, key=lambda c: c.x)
+        elif (len(alone) == 2 and all(c.kind == "amount" for c in alone) and any(c.kind == "text" for c in before) and not any(c.kind == "date" for c in before)
+                and all(c.right <= alone[0].x for c in before) and not TOTAL.search(words(before))):  # the rate and the amount both stand a little lower
             out[-1] = sorted(before + row, key=lambda c: c.x)
         else:
             out.append(row)
@@ -303,6 +307,9 @@ def rooms_of(rows, lines) -> list[tuple[str, Decimal, int]]:
         near = " ".join(c.text for r in rows[n:n + 2] for c in r if r is rows[n] or c.kind == "count")
         numbers = [Decimal(x.replace(",", "")) for x in re.findall(r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?", near)]
         proof = [(rate, int(days)) for rate in numbers for days in numbers if rate >= 100 and 1 <= days <= 90 and days % 1 == 0 and rate * days == line.amount]
+        a_day = re.search(r"(\d[\d,]*)\s*(?:/-)?\s*(?:/\s*day|per\b|a\s+day)", near, re.I)  # "(rate 25,000 per day)" on a bill with one line for each day
+        if not proof and a_day and (rate := Decimal(a_day[1].replace(",", ""))) >= 100 and line.amount % rate == 0 and 1 <= line.amount / rate <= 90:
+            proof = [(rate, int(line.amount / rate))]
         if proof:
             out.append((line.label, *min(proof, key=lambda p: p[1] == 1)))  # 5 x 4,000 says more than 1 x 20,000
     return out
@@ -359,6 +366,18 @@ def total_without_name(rows) -> list[tuple[int, Cell]]:
     return []
 
 
+def page_sums(rows) -> tuple[set, Decimal]:
+    """A bill over two pages: the amounts at "Page total" or "Carried forward", and the amount that was brought forward."""
+    ends, brought = set(), Decimal(0)
+    for row in rows:
+        amounts = [c.amount for c in row if c.amount]
+        if amounts and pages.BROUGHT.search(words(row)):
+            brought = amounts[-1]
+        elif amounts and pages.CARRIED.search(words(row)):
+            ends.add(amounts[-1])
+    return ends, brought
+
+
 def read_bill(rows, file: str) -> Bill | None:
     letter = rows
     said = [(value, i.box) for r in rows for i in r if (value := number_in_words(i.text))]
@@ -368,6 +387,7 @@ def read_bill(rows, file: str) -> Bill | None:
     rows = with_next_line(with_paise(rows))
     totals = total_rows(rows) or total_without_name(rows)
     end = totals[0][0] if totals else len(rows)
+    page_ends, brought = page_sums(rows)
     best, best_rank = None, None
     for start in starts(rows, end):
         found = [c for c in ([(n, x) for n, x in column if start <= n < end] for column in columns(rows)) if c and not same_code(c)]
@@ -384,6 +404,8 @@ def read_bill(rows, file: str) -> Bill | None:
             adds_up = complete and total and billed == total  # a column of zeros proves nothing
             if adds_up and known >= len(lines) / 2:
                 return Bill([l for _, l in lines], total, box, rooms_of(rows, lines), True)
+            if complete and known >= len(lines) / 2 and len(lines) >= 3 and (billed in page_ends or brought and billed + brought in page_ends | {total}):
+                return Bill([l for _, l in lines], total, box, rooms_of(rows, lines), True, part=True)
             nearness = -abs(1 - float(billed / total)) if total else 0
             rank = (known, nearness)
             if best is None or rank > best_rank:

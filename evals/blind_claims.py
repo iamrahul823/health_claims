@@ -12,13 +12,16 @@ from pathlib import Path
 
 
 def score(want: dict, got: dict) -> str:
-    """'to an officer' is a query that raises no false flag. Everything else that differs is wrong."""
+    """A query costs an officer time, but nobody is paid or refused wrongly. 'wrong' is a decision that should have been another one."""
     flags = sorted(want["fraud_flags"]) == sorted(got["fraud_flags"])
     amount = abs((got["payable_amount"] or 0) - want["payable_amount"]) <= 2  # two rupees for rounding
     if flags and amount and want["decision"] == got["decision"]:
         return "right"
-    careful = got["decision"] == "query" and want["decision"] != "query" and not set(got["fraud_flags"]) - set(want["fraud_flags"])
-    return "to an officer" if careful else "wrong"
+    if got["decision"] != "query" or not set(want["fraud_flags"]) <= set(got["fraud_flags"]):
+        return "wrong"
+    if set(got["fraud_flags"]) - set(want["fraud_flags"]):
+        return "to an officer, with a false warning"
+    return "to an officer, with another amount" if want["decision"] == "query" else "to an officer"
 
 
 def main():

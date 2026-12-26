@@ -352,7 +352,9 @@ def calculate(claim: Claim, settings=None) -> Result:
         over_limit = sum(allowed.values(), Decimal(0)) < charged
         if over_limit and not day_care:
             limit, claim = sum(allowed.values(), Decimal(0)), replace(claim, room_rate=charged)  # the same proportion for the whole stay
-            problems.append("The bill has two kinds of room, and one is above the limit. The policy does not say which one reduces the other charges, so the average was used")
+            shares = {min(Decimal(1), limits[label] / rate) for label, rate, _ in claim.rooms}
+            if len(shares) > 1 and any(line_group(l.label, settings) in ("reduced_with_room", "procedure") for l in claim.lines):
+                problems.append("The bill has two kinds of room, and one is above the limit. The policy does not say which one reduces the other charges, so the average was used")
     for l in claim.lines:
         group = line_group(l.label, settings)
         pay, reason, clause = l.amount, "Payable in full", "2.1"
@@ -361,6 +363,9 @@ def calculate(claim: Claim, settings=None) -> Result:
             problems.append(f"Check the bill line '{l.label}' ({rupees(l.amount)})")
         elif group == "not_payable":
             pay, reason, clause = Decimal(0), "Non-payable item", "5.1"
+        elif group == "procedure" and over_limit and not day_care:
+            pay, reason, clause = Decimal(0), "The policy does not say if this is reduced with the room rent. Held for the officer", ""
+            problems.append(f"Check the bill line '{l.label}' ({rupees(l.amount)})")
         elif day_care and group in ("room", "reduced_with_room") and over_limit:
             reason, clause = "Payable in full. A day-care claim has no room limit", day_care["clause"]
         elif l.label in allowed and over_limit:

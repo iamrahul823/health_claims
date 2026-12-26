@@ -64,10 +64,10 @@ Test claims are compared only with each other, so they cannot make a new claim l
 | Claims, read on the live server | Right | To an officer | Wrong |
 |---|---:|---:|---:|
 | Official answers of the challenge, 20 | **20** | 0 | 0 |
-| New claims in the style of the challenge, first try, 24 | **24** | 0 | 0 |
-| New claims with other bill designs, first try, 12 | **9** | 3 | 0 |
+| New claims in the style of the challenge, first try, 50 | **46** | 4 | 0 |
+| New claims with other bill designs, first try, 26 | **16** | 10 | 0 |
 
-The 36 new claims were written on 26 December by an AI agent that was not shown our code. A second agent solved them from the pages alone and agreed with every answer. The three claims sent to an officer had causes that we could repair, and they are right now.
+The 76 new claims were written on 26 December, in two rounds, by AI agents that were not shown our code. Other agents solved them from the pages alone and agreed with every answer. Four of the 14 claims sent to an officer also had a false fraud warning. The causes could be repaired, and all 76 are right now.
 
 Two earlier blind tests, with unusual and handwritten bills, went badly: 3 of 56 claims were fully right on the first try. They made us rebuild the bill reader. On the 20 official claims the program also cites exactly the same policy clauses as the official answers. [docs/results.md](docs/results.md) has every test, the time and cost of a claim, and how to repeat the measurement.
 
@@ -130,7 +130,7 @@ This project was built with Claude Code. It wrote most of the code, tests and te
 | 24 Dec | Wrote the change request | Ten new claims, before and after. The 60 sample claims had to give the same result |
 | 25 Dec | Separate agents wrote 56 blind claims without seeing the code | Another agent solved the first 38 from the papers alone and agreed with every answer |
 | 25 to 26 Dec | Rebuilt the bill reader, set up the server and wrote these pages | All tests, and every blind claim read again |
-| 26 Dec | One agent wrote 36 more claims and another solved them. The program read them on the live server | The first score was saved before any repair. Then all saved claims were run through the old and the new code |
+| 26 Dec | Agents wrote 76 more claims in two rounds, and others solved them. The program read them on the live server | Each first score was saved before any repair. Then all saved claims were run through the old and the new code |
 
 The program itself uses PaddleOCR, IndicOCR and Qwen3-VL-4B, all on our own server.
 

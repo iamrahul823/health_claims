@@ -37,6 +37,29 @@ def words(text) -> list[str]:
     return re.findall(r"[a-z\u0900-\u097F]+", plain(text))
 
 
+def known_words() -> set[str]:
+    named = [n for rule in GROUPS.values() for key in ("names", "short", "operations") for n in rule.get(key, [])]
+    found = {w for n in named for w in words(n) if len(w) >= 4}
+    return found | {w + "s" for w in found} | set(DISEASES["joining_words"])
+
+
+KNOWN = known_words()
+
+
+def split_joined(name: str) -> str:
+    """Put back spaces lost in reading: 'Denguefever' becomes 'Dengue fever'. No letter is changed.
+
+    A word is split only when all its parts are known words. 'Heartburn' is a known word itself, so it stays."""
+    def split(word: str) -> list[str] | None:
+        if word.lower() in KNOWN:
+            return [word]
+        for end in range(len(word) - 2, 1, -1):  # the longest known word first
+            if word[:end].lower() in KNOWN and (rest := split(word[end:])):
+                return [word[:end], *rest]
+        return None
+    return re.sub(r"[A-Za-z]{6,}", lambda m: " ".join(split(m[0]) or [m[0]]), name)
+
+
 def read_code(text) -> str:
     """Find an ICD-10 code. Letters O, I and L in the number part are read as 0 and 1."""
     found = re.search(r"\b([A-Z])\s?([0-9OIL]{2})(?:\s?\.\s?([0-9OIL]{1,2}))?\b", str(text or "").upper())
@@ -89,6 +112,7 @@ def identify(diagnosis, icd="", procedure="", important=frozenset()) -> Disease:
     """'important' names the groups that change the money. A doubt is raised only when one of them is involved."""
     code = read_code(icd) or read_code(diagnosis)
     name = re.sub(r"\(.*?\)", " ", str(diagnosis or ""))
+    name = re.sub(r"(?<!\S)#\s*(?=[A-Za-z])", "fracture ", name)  # doctors write # for a fracture
     now, past = split_past(name)
     by_code = {g for g, rule in GROUPS.items() if any(code.startswith(c) for c in rule["icd"])} if code else set()
     by_name = groups_in(now)
@@ -97,7 +121,7 @@ def identify(diagnosis, icd="", procedure="", important=frozenset()) -> Disease:
 
     if not code and not squash(name):
         doubts.append("The diagnosis is missing")
-    elif not code and not by_name:
+    elif not code and not by_name and not by_operation:  # the operation can say enough: "TLH" for "multiple fibroid uterus"
         if set(words(name)) & set(DISEASES["unclear_names"]):
             doubts.append(f"'{name.strip()}' does not say which kind it is, and there is no disease code")
         else:

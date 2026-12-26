@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-24",
+  "version": "2026-12-25",
   "test_api_accepts_dates_until": "2027-12-31",
   "name_red_below": 0.87,
   "name_word_red_below": 0.84,
@@ -10,5 +10,9 @@
   "same_bill_note_share": 0.6,
   "same_bill_min_lines": 4,
   "hospital_similarity": 0.85,
-  "money_tolerance": 1
+  "money_tolerance": 1,
+  "papers_within_days": 30,
+  "foreign_money": ["US$", "USD", "$", "€", "EUR", "£", "GBP", "AED", "SAR", "QAR", "OMR", "KWD", "BHD", "SGD", "MYR", "THB", "NPR", "BDT", "LKR", "AUD", "CAD"],
+  "foreign_places": ["Dubai", "Abu Dhabi", "Sharjah", "UAE", "U.A.E", "United Arab Emirates", "Saudi Arabia", "Riyadh", "Qatar", "Doha", "Oman", "Muscat", "Kuwait", "Bahrain", "Singapore", "Malaysia", "Kuala Lumpur",
+                     "Thailand", "Bangkok", "Nepal", "Kathmandu", "Bangladesh", "Dhaka", "Sri Lanka", "Colombo", "Pakistan", "United Kingdom", "London", "USA", "U.S.A", "United States", "New York", "Canada", "Australia", "Germany", "France"]
 }

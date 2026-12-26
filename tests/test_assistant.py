@@ -1,6 +1,7 @@
 """The assistant: which lines the model sees, and what happens with a wrong answer. Uses a pretend model."""
 import json
 import unittest
+from unittest import mock
 
 from starr import assistant
 from starr.local_model import Card
@@ -56,6 +57,13 @@ class Choosing(unittest.TestCase):
         self.assertLess(sum(len(s["text"]) for s in lines.values()), assistant.MOST_LETTERS)
 
 
+    def test_a_slow_server_gives_the_model_only_the_lines_that_fit(self):
+        lines = {"R1": {"kind": "result", "text": "Proposed decision: query"}} | {f"P1.{n}": {"kind": "page", "title": "Lab report", "text": "filler " * 10 + ("haemoglobin 9.1" if n == 90 else "")} for n in range(99)}
+        kept = assistant.fewer(lines, "What was the haemoglobin?", 500)
+        self.assertTrue({"R1", "P1.90"} <= set(kept))
+        self.assertLess(sum(len(s["text"]) for s in kept.values()), 500)
+
+
 class Turns(unittest.TestCase):
     def test_only_one_model_is_loaded(self):
         class Model:
@@ -88,7 +96,7 @@ class Asking(OfficerCase):
             self.assertEqual(requests.post(url, json={"question": "Who is it?"}).status_code, 401)
             s = self.log_in(site)
             r = s.post(url, json={"question": "Who is it?"})
-            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual((r.status_code, r.json()["by"]), (200, "ai"), r.text)
             self.assertEqual(r.json()["sources"][0]["kind"], "page")
             self.assertIn("PAGE 1", model.seen[0]["content"])
             claim = s.get(f"{site}/api/claims/{n}").json()
@@ -97,7 +105,15 @@ class Asking(OfficerCase):
             self.assertNotIn("Who is it?", json.dumps(asked))  # the audit trail keeps line numbers, not medical text
             self.assertIsNone(claim["decision"])
             model.ready = False
-            self.assertEqual(s.post(url, json={"question": "Who is it?"}).status_code, 503)
+            r = s.post(url, json={"question": "Who is it?"}).json()
+            self.assertEqual((r["found"], r["by"]), (False, "program"))  # without the AI: only the closest lines
+            r = s.post(url, json={"question": "How much is payable?"}).json()
+            self.assertEqual((r["found"], r["by"]), (True, "program"))
+            self.assertIn("₹23,340", r["answer"])
+            model.ready = True
+            with mock.patch("starr.officer.claims_waiting", return_value=True):
+                self.assertEqual(s.post(url, json={"question": "Who is it?"}).status_code, 503)  # new claims go first
+                self.assertEqual(s.post(url, json={"question": "How much is payable?"}).status_code, 200)
 
 
 if __name__ == "__main__":

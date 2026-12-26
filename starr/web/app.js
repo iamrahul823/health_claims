@@ -1,6 +1,7 @@
 import { h, api, setSecret, money, day, clock, span, plural, KIND, calm, say, picture, forgetPictures } from './lib.js';
 import { bench } from './bench.js';
 import { claimView } from './claim.js';
+import { rulesPage } from './rules.js';
 
 const desk = document.querySelector('#desk');
 export const state = { me: null, claims: [], filter: 'todo', search: '', focus: null, leave: [] };
@@ -9,7 +10,7 @@ const go = path => { location.hash = path; };
 
 // ---------- frame around every page ----------
 export function frame(current, ...content) {
-  const nav = [['#/claims', 'Claims'], ['#/new', 'New claim'], ['#/numbers', 'Turnaround'], state.me.role === 'supervisor' && ['#/audit', 'Audit trail']].filter(Boolean);
+  const nav = [['#/claims', 'Claims'], ['#/new', 'New claim'], ['#/numbers', 'Turnaround'], ['#/rules', 'Rules'], state.me.role === 'supervisor' && ['#/audit', 'Audit trail']].filter(Boolean);
   desk.replaceChildren(
     h('header.bar-top', {},
       h('a.brand', { href: '#/claims', 'aria-label': 'Starr claims desk, list of claims' }, h('img', { src: '/icon.svg', alt: '', width: 26, height: 26 }), 'Starr'),
@@ -74,6 +75,7 @@ const FILTERS = {
 };
 export const DECISION = { approve: 'Approve', partial: 'Approve part', reject: 'Reject', query: 'Query' };
 export const FLAG = { duplicate_bill: 'Bill used before', impossible_dates: 'Impossible dates', total_mismatch: 'Total does not match', name_age_mismatch: 'Different person' };
+export const place = ahead => ahead ? `In the queue, ${plural(ahead, 'claim')} before it` : 'In the queue, next';
 export const mark = decision => h(`span.word.${decision}`, {}, DECISION[decision]);
 const hours = c => (Date.now() - new Date(c.received_at)) / 36e5;
 
@@ -93,9 +95,9 @@ function statusOf(c) {
 
 async function claims() {
   const head = h('h1'), sub = h('p.lead'), tabs = h('div.tabs', { role: 'group', 'aria-label': 'Filter' });
-  const body = h('div.list');
+  const body = h('div.list'), working = h('section.working', { 'aria-label': 'Claims being read' });
   const find = h('input', { type: 'search', id: 'find', placeholder: 'Name, claim or policy', 'aria-label': 'Search claims', value: state.search, oninput: e => { state.search = e.target.value; draw(); } });
-  frame('#/claims', h('div.head', {}, h('div', {}, head, sub), find), tabs, body,
+  frame('#/claims', h('div.head', {}, h('div', {}, head, sub), find), working, tabs, body,
     h('p.keys', {}, h('kbd', {}, 'J'), h('kbd', {}, 'K'), ' move   ', h('kbd', {}, 'Enter'), ' open   ', h('kbd', {}, '/'), ' search   ', h('kbd', {}, 'H'), ' hide or show the pages'));
   let last = '';
 
@@ -122,6 +124,7 @@ async function claims() {
       const n = all.filter(test).length;
       return h('button', { 'aria-pressed': String(state.filter === key), onclick: () => { state.filter = key; state.focus = null; bench.shown = false; draw(); } }, name, h('small', {}, String(n)));
     }));
+    drawWorking(all.filter(FILTERS.work[1]).sort((a, b) => a.number - b.number));
     if (!list.length) {
       body.replaceChildren(h('div.empty', {}, h('b', {}, state.search || state.filter !== 'todo' ? 'No claims match.' : 'No claims are waiting for you.'),
         state.search || state.filter !== 'todo' ? h('button', { onclick: () => { state.search = find.value = ''; state.filter = 'all'; draw(); } }, 'Show all claims') : h('a.button', { href: '#/new' }, 'Add a claim')));
@@ -135,6 +138,14 @@ async function claims() {
         h('span.num.pay', {}, c.final ? money(c.final_payable) : c.payable != null ? money(['query', 'reject'].includes(c.proposed) ? 0 : c.payable) : ''),
         h('span.age', {}, c.final ? 'Done' : span(hours(c) * 3600), c.final ? null : age(c)))));
     focus(list.find(c => c.number === state.focus) || list[0]);
+  }
+  // Claims that are not ready yet. They stand above every tab, so nobody has to remember what was uploaded.
+  function drawWorking(list) {
+    working.hidden = !list.length;
+    const line = list.filter(c => c.status !== 'failed');
+    working.replaceChildren(h('h2', {}, line.length ? `${plural(line.length, 'claim')} being read` : 'Could not be read'),
+      ...list.map(c => h('a', { href: `#/claim/${c.number}` }, h('b', {}, `Policy ${c.policy_number}`), h('small', {}, c.claim_id),
+        h('span', {}, c.status === 'failed' ? 'Could not be read' : c.status === 'queued' ? place(line.indexOf(c)) : c.step ? c.step[0].toUpperCase() + c.step.slice(1) : 'Starting'))));
   }
   function age(c) { const i = h('i'), box = h('span.track', { 'aria-hidden': true }, i); i.style.width = Math.min(100, Math.max(3, hours(c) / LIMIT * 100)) + '%'; box.classList.toggle('late', hours(c) > LIMIT * 0.75); return box; }
 
@@ -243,7 +254,7 @@ async function audit() {
 }
 
 // ---------- which page ----------
-const PAGES = { claims, new: upload, numbers, audit };
+const PAGES = { claims, new: upload, numbers, rules: rulesPage, audit };
 async function route() {
   state.leave.splice(0).forEach(f => f());
   bench.shown = false;

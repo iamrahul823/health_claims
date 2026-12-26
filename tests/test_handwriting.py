@@ -1,6 +1,10 @@
 """Hindi pages and pages that are hard to read. Uses pretend models."""
 import json
+import tempfile
 import unittest
+from pathlib import Path
+
+from PIL import Image
 
 from starr.handwriting import Handwriting, cells_of, to_english, unsure, with_places
 from starr.pages import read_page
@@ -58,6 +62,38 @@ class Model:
     def __init__(self, text): self.text, self.ready = text, bool(text)
     def chat(self, *a, **k): return self.text
     def stop(self): pass
+
+
+class CutOuts(unittest.TestCase):
+    """The Hindi reader gets small sheets of boxes. A line must never land in the box of another line."""
+
+    def read(self, answers, texts, sure=()):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        image = Path(folder.name) / "p.png"
+        Image.new("RGB", (400, 400), "white").save(image)
+        seen = [{"text": t, "score": 0.5, "box": [[10, 40 * n], [200, 40 * n], [200, 40 * n + 20], [10, 40 * n + 20]]} for n, t in enumerate(texts)]
+        doubtful = list(seen)
+        seen += [{"text": t, "score": 0.99, "box": [[10, 300], [60, 300], [60, 320], [10, 320]]} for t in sure]
+        class Eyes:
+            ready = True
+            def __init__(self): self.left = list(answers)
+            def chat(self, *_, **__): return self.left.pop(0)
+        hand = Handwriting(Eyes(), Model(None))
+        return [w["text"] for w in hand.read_boxes(image, seen, doubtful)[0]]
+
+    def test_one_line_for_each_box(self):
+        self.assertEqual(self.read(["दवा\nजाँच"], ["a", "b"]), ["दवा", "जाँच"])
+
+    def test_another_number_of_lines_is_asked_again_in_halves(self):
+        self.assertEqual(self.read(["पता\nदवा\nजाँच", "दवा", "जाँच"], ["a", "b"]), ["दवा", "जाँच"])
+
+    def test_hindi_digits_are_read_again(self):
+        """The usual reader is sure of 8,320, but the paper says ४,३२०."""
+        self.assertEqual(self.read(["४ दवा\nजाँच", "४,३२०"], ["a", "b"], sure=["8,320"]), ["४ दवा", "जाँच", "४,३२०"])
+
+    def test_a_number_that_we_know_must_be_in_the_line(self):
+        self.assertEqual(self.read(["दवा\nमरीज़", "मरीज़ STH2401961", "दवा"], ["qfe: STH2401961", "b"]), ["मरीज़ STH2401961", "दवा"])
 
 
 class HindiClaim(PipelineCase):

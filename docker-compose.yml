@@ -1,0 +1,57 @@
+# Start: docker compose up -d --build
+# .env must also have STARR_SITE, the name of the site without https://
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped        # starts again after a crash or a server restart
+    env_file: .env                 # passwords stay in this file on the server
+    environment:                   # these are the same on every server and win over .env
+      STARR_DATA: /app/data
+      STARR_POLICIES: /app/policies
+      STARR_PUBLIC_URL: https://${STARR_SITE:?Put STARR_SITE in .env}
+      STARR_READER_PYTHON: ""
+      STARR_OCR_DEVICE: cpu
+      STARR_OCR_THREADS: ${STARR_OCR_THREADS:-4}
+      STARR_OCR_MKLDNN: ${STARR_OCR_MKLDNN:-1}   # processor speed-up. 0 if it gives errors
+      STARR_OCR_FAST: ${STARR_OCR_FAST:-1}       # lighter line finder, for a server without a graphics card
+      STARR_ALLOW_LOCAL_FILES: "0"
+      # Second reading of Hindi pages. Without the files in ./models the site works, but this is off
+      STARR_LLAMA: /opt/llama/llama-server
+      STARR_HINDI_MODEL: /models/indic.gguf
+      STARR_HINDI_EYES: /models/indic-mm.gguf
+      LLAMA_ARG_IMAGE_MAX_TOKENS: 600            # a smaller picture: 26 s a Hindi page and not 56, on 4 processors
+      # Questions that our own code cannot answer. The model gets only the lines that fit the question, because it reads slowly here
+      STARR_ASSISTANT_MODEL: /models/qwen.gguf
+      STARR_ASSISTANT_LETTERS: ${STARR_ASSISTANT_LETTERS:-2000}
+      STARR_ONE_MODEL_AT_A_TIME: "0"             # there is no graphics card to share
+      # Difficult English handwriting needs about 145 s a page on 4 processors, so it is off. To use it: /models/pvl.gguf and /models/pvl-mm.gguf
+      STARR_HANDWRITING_MODEL: ${STARR_HANDWRITING_MODEL:-}
+      STARR_HANDWRITING_EYES: ${STARR_HANDWRITING_EYES:-}
+      LLAMA_ARG_THREADS: ${STARR_OCR_THREADS:-4}
+    volumes:
+      - claims:/app/data           # claims, decisions and audit log stay when the app is replaced
+      - ./dataset/policies:/app/policies:ro
+      - ./models:/models:ro
+    expose: ["8000"]               # only Caddy can reach it, not the internet
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  caddy:                           # HTTPS. It gets and renews the certificate by itself
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      STARR_SITE: ${STARR_SITE}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on: [app]
+
+volumes:
+  claims:
+  certificates:

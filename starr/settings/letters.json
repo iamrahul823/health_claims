@@ -32,7 +32,7 @@
     "id": {"en": "The member ID card of the patient", "hi": "मरीज़ का सदस्य पहचान पत्र"},
     "lab": {"en": "The reports of the tests on the bill", "hi": "बिल में दी गई जाँचों की रिपोर्ट"}
   },
-  "pages": {"bill": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "bill_continued": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "discharge": {"en": "the discharge summary", "hi": "डिस्चार्ज समरी"},
+  "pages": {"bill": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "bill_continued": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "bill_part": {"en": "the hospital bill", "hi": "अस्पताल के बिल"}, "discharge": {"en": "the discharge summary", "hi": "डिस्चार्ज समरी"},
     "prescription": {"en": "the prescription", "hi": "डॉक्टर के पर्चे"}, "id": {"en": "the member ID card", "hi": "सदस्य पहचान पत्र"}, "lab": {"en": "the test report", "hi": "जाँच रिपोर्ट"}, "other": {"en": "one of your pages", "hi": "आपके एक पृष्ठ"}},
   "asks": [
     {"id": "total", "flag": "total_mismatch", "en": "A corrected final bill. The items and the total on the bill do not agree. If the bill is right, please ask the hospital to explain it in writing", "hi": "सही किया हुआ अंतिम बिल। बिल की मदें और कुल राशि आपस में मेल नहीं खातीं। यदि बिल सही है, तो कृपया अस्पताल से लिखित स्पष्टीकरण लें"},

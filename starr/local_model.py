@@ -95,8 +95,10 @@ class LocalModel:
                 self.process.kill()
             self.process = None
 
-    def chat(self, messages: list[dict], most_words=400, schema: dict | None = None, wait=600) -> str:
+    def chat(self, messages: list[dict], most_words=400, schema: dict | None = None, wait=600, stop: list[str] | None = None) -> str:
         body = {"temperature": 0, "max_tokens": most_words, "cache_prompt": True, "messages": messages, "chat_template_kwargs": {"enable_thinking": False}}
+        if stop:
+            body["stop"] = stop
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
         with CARD.use(self, wait):

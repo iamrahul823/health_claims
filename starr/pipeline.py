@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import combinations
 from pathlib import Path
 
 from PIL import Image
@@ -19,9 +20,9 @@ from starr import fraud
 from starr.core_system import CoreError, PolicyNotFound
 from starr.files import MAX_PAGES, FileProblem, download, file_name, to_images
 from starr.fraud import ClaimPages, Member, Page
-from starr.handwriting import Handwriting, unsure
+from starr.handwriting import DOUBT, Handwriting, unsure
 from starr.local_model import CARD
-from starr.pages import Line, PageRead, date_parts, join_bills, read_page
+from starr.pages import Line, PageRead, date_parts, join_bills, read_page, row_texts
 from starr.reader import ReaderError
 from starr.rules import CHANGED_FROM, SETTINGS as RULES, VERSIONS, VERSIONS_2027, BillLine, Claim, calculate, rupees
 from starr.store import MAX_ATTEMPTS, Store, now
@@ -137,15 +138,62 @@ def hindi_name(read: PageRead, member: Member, notes) -> PageRead:
     if not name or not member.name:
         return read
     if sound(name) != sound(member.name):
+        far = read.page.age is not None and member.date_of_birth and read.page.page_date and abs(read.page.age - fraud.age_on(member.date_of_birth, read.page.page_date)) > fraud.SETTINGS["age_years_allowed"]
+        if far:
+            return read  # the name and the age both belong to another person: that is no spelling question
         notes.append(f"The Hindi name on page {read.page.file} sounds like '{name}'. The policy is for '{member.name}'. Compare them")
         return replace(read, page=replace(read.page, patient=None))
     return replace(read, page=replace(read.page, patient=member.name))
 
 
-def by_hand_is_no_proof(signals, by_hand: dict, problems) -> list:
+ADDS_UP = "The lines add up to"
+SAYS = {"The name is": "patient", "The age is": "age", "The sex is": "sex", "The policy number is": "policy", "The date of birth is": "date_of_birth",
+        "The admission dates differ": "admission", "The discharge dates differ": "discharge", "Discharge ": "stay"}
+DATE_SURE = 0.99  # half of the dates in clear print score 1.0; the pen dates that were misread scored 0.94 to 0.986
+LOOK_ALIKE = [set(pair) for pair in ("17", "79", "49", "14", "38", "56", "35", "06", "08", "89")]
+
+
+def one_digit_apart(a: date | None, b: date | None) -> bool:
+    """11/9/2026 and 11/7/2026: the two dates differ in one digit, and a reader can mix up these two digits."""
+    if not a or not b:
+        return False
+    different = [{x, y} for x, y in zip(a.strftime("%d%m%Y"), b.strftime("%d%m%Y")) if x != y]
+    return len(different) == 1 and different[0] in LOOK_ALIKE
+
+
+def dates_in_doubt(reads: list[PageRead], words: dict) -> list[str]:
+    """'page|admission' when another page has the same date with one look-alike digit, and the reader was not fully sure of
+    one of the two. Then it can be our own misreading. Two dates in clear print stay a real difference."""
+    sure = {(name, str(w["box"])): w["score"] for name, found in words.items() for w in found}
+    pages, out = [r for r in reads if r.page.kind in ("bill", "discharge")], set()
+    for p, q in combinations(pages, 2):
+        for field in ("admission", "discharge"):
+            least = min(sure.get((r.page.file, str(r.boxes.get(field))), 1) for r in (p, q))
+            if least < DATE_SURE and one_digit_apart(getattr(p.page, field), getattr(q.page, field)):
+                out |= {f"{r.page.file}|{what}" for r in (p, q) for what in (field, "stay")}
+    return sorted(out)
+
+
+def faint_fields(reads: list[PageRead], words: dict) -> list[str]:
+    """'page|field' for each value that stands in a box the reader was not sure of."""
+    sure = {(name, str(w["box"])): w["score"] for name, found in words.items() for w in found}
+    return sorted(f"{r.page.file}|{field}" for r in reads for field, box in r.boxes.items() if sure.get((r.page.file, str(box)), 1) < DOUBT)
+
+
+def by_hand_is_no_proof(signals, by_hand: dict, problems, faint=()) -> list:
     """Handwriting is often read wrongly. A problem seen only there makes the claim a query, and never a fraud flag."""
-    out = []
+    out, two_facts = [], {f for s in signals for f in s.files if s.level == "red" and s.message.startswith("The name is")
+                          and any(o.level == "red" and o.message.startswith("The age is") and f in o.files for o in signals) and by_hand.get(f) == "hindi"}
     for s in signals:
+        field = next((v for k, v in SAYS.items() if s.message.startswith(k)), "")
+        if s.level == "red" and field and not any(f in two_facts for f in s.files) and any(f"{f}|{field}" in faint for f in s.files):
+            problems.append(f"{s.message}. This place is hard to read. Look at the page")
+            s = replace(s, level="amber", flag="")
+        if s.level == "amber" and s.message.startswith(ADDS_UP):  # not sure enough for a fraud flag, but nobody may pay on a bill that does not add up
+            problems.append(f"{s.message}. Look at the page")
+        if any(f in two_facts for f in s.files):  # another name and another age on one page
+            out.append(s)
+            continue
         if s.level == "red" and s.flag != "duplicate_bill" and any(f in by_hand for f in s.files):
             text = f"{s.message}. This was read from handwriting. Look at the page"
             if text not in problems:
@@ -184,7 +232,7 @@ def build_claim(policy: dict | None, facts: dict, reads: list[PageRead], flags: 
     return Claim(plan=policy.get("plan"), sum_insured=policy.get("sum_insured"), date_of_birth=policy.get("date_of_birth"), policy_start=policy.get("policy_start"),
                  admission=admission, discharge=discharge, diagnosis=medical.diagnosis, icd=medical.icd, procedure=medical.procedure,
                  room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=facts["network"], claim_type=facts["claim_type"], says_day_care=any(r.day_care for r in summaries), fraud_flags=flags, problems=problems,
-                 lines=[BillLine(l.label, l.amount, l.page) for l in bill.lines])
+                 lines=[BillLine(l.label, l.amount, l.page) for l in bill.lines], rooms=[(label, Decimal(rate), days) for label, rate, days in bill.rooms])
 
 
 def fields_of(claim: Claim, pages: ClaimPages) -> dict:
@@ -242,7 +290,7 @@ class Work:
 
 def page_out(r: PageRead, by_hand="") -> dict:
     return {"file": r.page.file, "kind": r.page.kind, "fields": {k: v for k, v in asdict(r.page).items() if k not in ("file", "kind", "lines")}
-            | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes, "is_icu": r.is_icu, "day_care": r.day_care, "by_hand": by_hand}
+            | {"diagnosis": r.diagnosis, "icd": r.icd, "procedure": r.procedure}, "lines": [asdict(l) for l in r.lines], "boxes": r.boxes, "is_icu": r.is_icu, "day_care": r.day_care, "rooms": [[label, str(rate), days] for label, rate, days in r.rooms], "by_hand": by_hand}
 
 
 def work_from(result: dict) -> Work:
@@ -252,7 +300,7 @@ def work_from(result: dict) -> Work:
         lines = [Line(l["label"], Decimal(l["amount"]), l["page"], l["box"]) for l in p["lines"]]
         fields = {k: v for k, v in p["fields"].items() if k not in ("diagnosis", "icd")}
         page = page_from(fields | {"file": p["file"], "kind": p["kind"], "lines": [(l.label, l.amount) for l in lines] if p["kind"] == "bill" else []})
-        reads.append(PageRead(page, p["fields"]["diagnosis"], p["fields"]["icd"], p["fields"]["procedure"] or "", p["is_icu"], lines, p["boxes"], day_care=p.get("day_care", False)))
+        reads.append(PageRead(page, p["fields"]["diagnosis"], p["fields"]["icd"], p["fields"]["procedure"] or "", p["is_icu"], lines, p["boxes"], day_care=p.get("day_care", False), rooms=p.get("rooms", [])))
     return Work(reads, {p["file"]: p["by_hand"] for p in result["pages"] if p["by_hand"]}, {k: page_from(p) for k, p in saved["second"].items()},
                 [Trouble(**x) for x in saved["problems"]], saved["notes"], saved["facts"], saved["corrections"], saved["first"])
 
@@ -263,6 +311,17 @@ def missing_documents(reads: list[PageRead]) -> list[dict]:
     tests = any("diagnostic" in l.label.lower() or "investigation" in l.label.lower() or "laborator" in l.label.lower() for r in reads for l in r.lines)
     out = [{"kind": k, "sure": True} for k in rule["always"] if k not in kinds]
     return out + [{"kind": k, "sure": False} for k in rule["when_tests_are_billed"] if tests and k not in kinds]
+
+
+def policy_notes(claim, facts: dict, discharge: date | None) -> list[str]:
+    """Two conditions of the policy that need a person. They change no amount and no decision."""
+    out = [f"Page {page} shows '{word}'. The treatment may be outside India, which the policy excludes (clause 5.2)" for page, word in facts.get("abroad", {}).items()]
+    most = fraud.SETTINGS["papers_within_days"]
+    if discharge and claim["source"] == "upload":  # the test API sends old claims again, so its day of arrival says nothing
+        days = (datetime.fromisoformat(claim["received_at"]).astimezone(INDIA).date() - discharge).days
+        if days > most:
+            out.append(f"The papers came {days} days after the discharge. The policy asks for them within {most} days (clause 7.1)")
+    return out
 
 
 def hospital_name(result: dict) -> str | None:
@@ -326,11 +385,29 @@ class Pipeline:
             better, kind = self.hand.read(image, words)
             if kind == "hindi":
                 return self.hindi_note(image, better, notes), kind
+            if not kind and (turned := self.upside_down(image, words)):
+                return turned, ""
             if kind:
                 notes.append(f"Page {image.stem} is hard to read. A second program read the handwriting. Compare it with the page")
                 return better, kind
             notes.append(f"Page {image.stem} is hard to read. Compare every value with the page")
+        parts = self.hand.read_parts(image, words) if hasattr(self.hand, "read_parts") else words
+        if parts != words:
+            return self.hindi_note(image, parts, notes), "hindi"
         return words, ""
+
+    def upside_down(self, image, words) -> list[dict] | None:
+        """An upside-down page has straight rows, but the letters make no sense. Turn it and keep the reading that is much surer."""
+        def sureness(found):
+            return statistics.mean(w["score"] for w in found) if found else 0
+        first = image.read_bytes()
+        with Image.open(image, formats=["PNG"]) as picture:
+            picture.rotate(180, expand=True).save(image)
+        turned = self.reader.read(image)
+        if turned and not unsure(turned) and sureness(turned) > sureness(words) + 0.05:
+            return turned
+        image.write_bytes(first)
+        return None
 
     @staticmethod
     def hindi_note(image, words, notes):
@@ -364,9 +441,13 @@ class Pipeline:
                 work.notes.append(f"No text was found on page {image.stem}")
             image.with_suffix(".words.json").write_text(json.dumps(words[image.stem], ensure_ascii=False), encoding="utf-8")  # for the assistant
         images |= {i.stem: i for i in new}
-        joined = [r for r in work.reads if r.page.kind == "bill_continued"]  # their lines are in the first page already
-        rest = [(r, words[r.page.file]) for r in work.reads if r.page.kind != "bill_continued"]
+        joined = [r for r in work.reads if r.page.kind in ("bill_continued", "bill_part")]  # their lines are in the first page already
+        rest = [(r, words[r.page.file]) for r in work.reads if r not in joined]
         work.reads = join_bills(rest + [(read_page(i.stem, words[i.stem]), words[i.stem]) for i in new]) + joined
+        for r in work.reads:
+            if word := fraud.outside_india(r.page.kind, [text for text, _ in row_texts(words.get(r.page.file) or [])]):
+                work.facts.setdefault("abroad", {})[r.page.file] = word
+        work.facts["faint"] = faint_fields(work.reads, words) + dates_in_doubt(work.reads, words)
         done("reading")
         return images, words
 
@@ -407,10 +488,10 @@ class Pipeline:
         def look():
             pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])
             hand_problems.clear()
-            return pages, by_hand_is_no_proof(fraud.check(pages, earlier, today, work.second, test_until=test_until), work.by_hand, hand_problems)
+            return pages, by_hand_is_no_proof(fraud.check(pages, earlier, today, work.second, test_until=test_until), work.by_hand, hand_problems, work.facts.get("faint", ()))
 
         pages, signals = look()
-        doubtful = {f for s in signals if s.level == "red" and s.flag != "duplicate_bill" for f in s.files}
+        doubtful = {f for s in signals if s.level == "red" and s.flag != "duplicate_bill" or s.message.startswith(ADDS_UP) for f in s.files}
         doubtful |= {l.page for r in reads if r.page.file in doubtful for l in r.lines}  # all pages of a long bill
         doubtful |= {r.page.file for r in reads if no_total(r)}
         doubtful -= work.second.keys() | {page for page, _ in fixed}  # read twice already, or an officer looked at it
@@ -436,7 +517,7 @@ class Pipeline:
         done("money rules")
         answer = {"decision": result.decision, "payable_amount": result.payable, "fields": fields_of(our, pages), "fraud_flags": our.fraud_flags,
                   "lines": [asdict(l) for l in result.lines], "steps": [asdict(s) for s in result.steps], "clauses": result.clauses,
-                  "claim_type": result.claim_type, "reason": result.reason, "notes": result.notes + network_notes + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds or {}, "versions": VERSIONS_2027 if our.admission and our.admission >= CHANGED_FROM else VERSIONS,
+                  "claim_type": result.claim_type, "reason": result.reason, "notes": result.notes + network_notes + policy_notes(claim, work.facts, our.discharge) + notes, "signals": [asdict(s) for s in signals], "policy": policy, "seconds": seconds or {}, "versions": VERSIONS_2027 if our.admission and our.admission >= CHANGED_FROM else VERSIONS,
                   "missing": missing_documents(reads), "pages": [page_out(r, work.by_hand.get(r.page.file, "")) for r in reads],
                   "work": {"second": {k: asdict(p) for k, p in work.second.items()}, "problems": [asdict(p) for p in problems], "notes": notes, "facts": work.facts,
                            "corrections": work.corrections, "first": work.first}}

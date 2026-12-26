@@ -1,0 +1,7 @@
+# Leave out everything, then allow only what the site needs.
+# So a new private file can never get into the image by accident.
+*
+!starr
+!requirements.txt
+!requirements-reader.txt
+**/__pycache__

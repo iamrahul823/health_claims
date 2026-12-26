@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from starr import assistant, letters
+from starr import assistant, clause_reader, letters, quick_answers, rulebook
 from starr.auth import TooManyTries
 from starr.core_system import CoreError
 from starr.corrections import NotPossible, second_person
@@ -89,7 +89,13 @@ def logout(request: Request, user: dict = Depends(person_writing)):
 
 @router.get("/me")
 def me(request: Request, user: dict = Depends(person)):
-    return user | {"reasons": REASONS, "claim_types": CLAIM_TYPES, "assistant": request.app.state.assistant.ready}
+    return user | {"reasons": REASONS, "claim_types": CLAIM_TYPES, "assistant": True, "assistant_ai": request.app.state.assistant.ready}
+
+
+@router.get("/rules")
+def rules(user: dict = Depends(person)):
+    """Both sets of rules, for officers and supervisors. Nobody can change a rule here."""
+    return rulebook.book(datetime.now(INDIA).date(), clause_reader.saved())
 
 
 # ---------- the list ----------
@@ -137,7 +143,7 @@ def claim(number: int, request: Request, user: dict = Depends(person)):
         store.run("UPDATE claims SET opened_at=? WHERE number=? AND opened_at IS NULL", now(), number)
         store.log(row["claim_id"], user["name"], "opened")
     result = json.loads(row["result"]) if row["result"] else None
-    words = {}
+    words, meanings = {}, {}
     if result and "pages" in result:
         for page in result["pages"]:
             try:
@@ -146,9 +152,11 @@ def claim(number: int, request: Request, user: dict = Depends(person)):
             except HTTPException:
                 page["width"] = page["height"] = 0
         words = clauses_for(result)
+        meanings = rulebook.meanings(result, words, clause_reader.saved())
     history = [e | {"hash": e["hash"][:12]} for e in store.events(row["claim_id"])]
     decision = next(iter(store.run("SELECT * FROM decisions WHERE claim_id=? AND round=?", row["claim_id"], row["round"])), None)
-    return summary(row) | {"round": row["round"], "result": result, "clauses": words, "events": history, "to_check": to_check(result or {}), "second_person": second_person(result or {}), "decision": dict(decision) if decision else None,
+    ahead = store.run("SELECT count(*) n FROM claims WHERE status='processing' OR (status='queued' AND number<?)", number)[0]["n"] if row["status"] == "queued" else 0
+    return summary(row) | {"ahead": ahead, "round": row["round"], "result": result, "clauses": words, "meanings": meanings, "events": history, "to_check": to_check(result or {}), "second_person": second_person(result or {}), "decision": dict(decision) if decision else None,
                            "questions": questions(store, row["claim_id"]),
                            "letters": [dict(r) for r in store.run("SELECT officer, at, kind, language FROM letters WHERE claim_id=? ORDER BY id", row["claim_id"])]}
 
@@ -193,6 +201,10 @@ def page_words(request: Request, number: int, result: dict) -> dict:
     return out
 
 
+def claims_waiting(store) -> bool:
+    return bool(store.run("SELECT 1 FROM claims WHERE status IN ('queued','processing') LIMIT 1"))
+
+
 def claim_lines(request: Request, row, text: str) -> dict:
     result = json.loads(row["result"])
     return assistant.sources(result, clauses_for(result), page_words(request, row["number"], result), text)
@@ -201,7 +213,7 @@ def claim_lines(request: Request, row, text: str) -> dict:
 @router.post("/claims/{number}/ask/prepare")
 def prepare(number: int, request: Request, user: dict = Depends(person_writing)):
     row, model = find(request, number), request.app.state.assistant
-    if row["status"] == "ready" and model.ready and WAITING.acquire(blocking=False):
+    if row["status"] == "ready" and model.ready and not claims_waiting(store_of(request)) and WAITING.acquire(blocking=False):
         def job(lines):
             try:
                 assistant.prepare(model, lines)
@@ -218,17 +230,22 @@ def ask(number: int, body: Question, request: Request, user: dict = Depends(pers
     row, store, model = find(request, number), store_of(request), request.app.state.assistant
     if row["status"] != "ready":
         raise HTTPException(409, "The claim is still being read")
-    if not model.ready:
-        raise HTTPException(503, "The assistant is not installed on this server")
-    if not WAITING.acquire(blocking=False):
-        raise HTTPException(429, "Other questions are waiting. Try again in a minute")
     begun, text = time.monotonic(), " ".join(body.question.split())
-    try:
-        answer = assistant.ask(model, text, claim_lines(request, row, text), questions(store, row["claim_id"])[-3:])
-    except ModelError:
-        raise HTTPException(503, "The assistant is busy or did not start. Your claim is not changed. Try again in a minute")
-    finally:
-        WAITING.release()
+    lines = claim_lines(request, row, text)
+    answer = quick_answers.answer(text, json.loads(row["result"]), lines)  # the usual questions, at once and without AI
+    if answer is None and not model.ready:
+        answer = {"found": False, "answer": "I can answer only the usual questions on this server, for example what was cut and why.", "sources": assistant.closest(text, lines), "by": "program"}
+    if answer is None:
+        if claims_waiting(store):
+            raise HTTPException(503, "This question needs the AI, and new claims are being read first. Try again in a minute")
+        if not WAITING.acquire(blocking=False):
+            raise HTTPException(429, "Other questions are waiting. Try again in a minute")
+        try:
+            answer = assistant.ask(model, text, lines, questions(store, row["claim_id"])[-3:]) | {"by": "ai"}
+        except ModelError:
+            raise HTTPException(503, "The assistant is busy or did not start. Your claim is not changed. Try again in a minute")
+        finally:
+            WAITING.release()
     seconds = round(time.monotonic() - begun, 1)
     store.run("INSERT INTO questions (claim_id, round, officer, at, question, answer, seconds) VALUES (?,?,?,?,?,?,?)",
               row["claim_id"], row["round"], user["name"], now(), text, json.dumps(answer, ensure_ascii=False), seconds)

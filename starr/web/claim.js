@@ -1,10 +1,10 @@
 // One claim: what the system read, what it proposes, and the officer's decision.
-import { h, api, money, day, clock, span, plural, KIND, say, picture } from './lib.js';
+import { h, api, money, day, clock, span, plural, KIND, say, picture, planName } from './lib.js';
 import { bench } from './bench.js';
 import { askView } from './ask.js';
 import { letterView } from './letter.js';
 import { correct, addReply } from './correct.js';
-import { state, frame, onKeys, typing, mark, shown, DECISION, FLAG } from './app.js';
+import { state, frame, onKeys, typing, mark, place, shown, DECISION, FLAG } from './app.js';
 
 const FIELDS = [['patient', 'Patient'], ['age', 'Age'], ['sex', 'Sex'], ['date_of_birth', 'Date of birth'], ['policy', 'Policy number'], ['admission', 'Admitted'], ['discharge', 'Discharged'],
   ['diagnosis', 'Diagnosis'], ['icd', 'Disease code'], ['procedure', 'Treatment'], ['room_rate', 'Room rent a day'], ['room_days', 'Room days'], ['hospital', 'Hospital'], ['bill_no', 'Bill number'], ['page_date', 'Date on the page'], ['printed_total', 'Printed total']];
@@ -65,6 +65,7 @@ export async function claimView(number, { every }) {
       if (next?.classList.contains('quote')) { next.remove(); b.setAttribute('aria-expanded', 'false'); return; }
       const label = row.querySelector('.name').textContent;
       row.after(h('blockquote.quote', {}, h('p', {}, text), h('cite', {}, number.startsWith('2027') ? `Clause ${number}, approved change for admissions from 1 January 2027` : `Clause ${number}, ${planName(r.policy?.plan)} policy wording`),
+        c.meanings[number] ? h('p.meaning', {}, h('b', {}, 'The AI read: '), c.meanings[number]) : null,
         state.me.assistant ? h('button.explain', { onclick: () => { turn('ask'); talk.send(`Explain why clause ${number} changes "${label}" in this claim.`); } }, 'Explain this for this claim') : null));
       b.setAttribute('aria-expanded', 'true');
     } }, `Clause ${number}`);
@@ -227,19 +228,20 @@ function tilt(p) {
   return all[all.length >> 1] || 0;
 }
 
-const planName = p => ({ SMART: 'Smart Health', FAMILY: 'Family Floater', SENIOR: 'Senior Care' })[p] || 'Unknown plan';
 
 // ---------- the claim is still being read ----------
 function waiting(c, number, every) {
   const title = h('h1', {}, c.claim_id), lead = h('p.lead'), steps = h('ol.stages'), begun = new Date(c.received_at);
   const NAMES = [[/queue|^$/, 'Waiting in the queue'], [/files/, 'Getting the files'], [/reading page/, 'Reading the pages'], [/core/, 'Asking the core system'], [/check|again/, 'Checking and calculating']];
-  frame('', h('div.head', {}, h('div', {}, h('a.back', { href: '#/claims' }, 'Claims'), title, lead)), steps);
+  frame('', h('div.head', {}, h('div', {}, h('a.back', { href: '#/claims' }, 'Claims'), title, h('p.lead', {}, `Policy ${c.policy_number}`), lead)), steps,
+    h('p.small', {}, 'You can leave or close this page. The work goes on, and the claim stays in the list of claims.'),
+    h('div.acts.left', {}, h('a.button.main', { href: '#/new' }, 'Add another claim'), h('a.button', { href: '#/claims' }, 'See all claims')));
   bench.top(h('b', {}, c.claim_id), h('span', {}, 'Reading')); bench.foot(); bench.onpick = null;
   let count = -1;
   function draw() {
     if (c.status === 'failed') { lead.textContent = 'This claim could not be processed after three tries. Check the files and add the claim again.'; steps.replaceChildren(); return; }
     const at = c.status === 'queued' ? 0 : Math.max(1, NAMES.findIndex(([t]) => c.step && t.test(c.step)));
-    lead.textContent = `${c.step ? c.step[0].toUpperCase() + c.step.slice(1) : NAMES[at][1]}. ${span((Date.now() - begun) / 1000)} so far.`;
+    lead.textContent = `${c.step ? c.step[0].toUpperCase() + c.step.slice(1) : c.status === 'queued' ? place(c.ahead) : NAMES[at][1]}. ${span((Date.now() - begun) / 1000)} so far.`;
     steps.replaceChildren(...NAMES.map(([, name], i) => h('li', { class: i < at ? 'done' : i === at ? 'now' : '' }, name)));
     const m = /page (\d+) of (\d+)/.exec(c.step || ''), n = m ? Number(m[2]) : 0;
     if (m && (count !== n || true)) { bench.set(Array.from({ length: n }, (_, i) => ({ key: 'blank' + i, label: `Page ${i + 1}`, now: i === m[1] - 1, draw: count === n ? null : h('div.sample.blank') })), { enter: count !== n }); count = n; bench.lift('blank' + (m[1] - 1)); }

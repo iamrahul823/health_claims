@@ -12,8 +12,9 @@ import re
 from starr.local_model import LocalModel
 from starr.pages import row_texts
 
-KIND = {"bill": "Hospital bill", "bill_continued": "Bill, next page", "discharge": "Discharge summary", "id": "Member ID card",
+KIND = {"bill": "Hospital bill", "bill_continued": "Bill, next page", "bill_part": "Separate bill, already in the main bill", "discharge": "Discharge summary", "id": "Member ID card",
         "prescription": "Prescription", "lab": "Lab report"}
+FEW_LETTERS = int(os.environ.get("STARR_ASSISTANT_LETTERS") or 0)  # without a graphics card the model reads slowly. Then it gets only the lines that fit the question best
 MOST_LETTERS = 16_000  # what fits in the model with the rules, the earlier questions and the answer
 RULES = """You help a health insurance officer to check ONE claim. You get numbered lines from this claim:
 P lines are text read from the scanned pages. C lines are clauses of the policy. R lines are results that our program calculated.
@@ -89,6 +90,22 @@ def sources(result: dict, clauses: dict[str, str], words: dict[str, list[dict]],
     return out
 
 
+def fewer(lines: dict[str, dict], question: str, most: int) -> dict[str, dict]:
+    """The decision and the patient, then the lines that share the rarest words with the question, then the medical pages."""
+    words = {k: set(re.findall(r"[^\W\d_]{3,}|\d+", s["text"].lower())) for k, s in lines.items()}
+    asked = set(re.findall(r"[^\W\d_]{3,}|\d+", question.lower()))
+    count = {w: sum(w in x for x in words.values()) for w in asked}
+    order = ["Discharge summary", "Lab report", "Prescription", "result", "Member ID card", "Hospital bill", "clause"]
+    place = lambda s: order.index(name) if (name := s.get("title") or s["kind"]) in order else len(order)
+    ranked = sorted(lines, key=lambda k: (k not in ("R1", "R2"), -sum(1 / count[w] for w in asked & words[k] if count[w] <= 8), place(lines[k])))
+    kept, used = set(), 0
+    for k in ranked:
+        if used + len(lines[k]["text"]) + 8 <= most:
+            used += len(lines[k]["text"]) + 8
+            kept.add(k)
+    return {k: s for k, s in lines.items() if k in kept}
+
+
 def as_text(lines: dict[str, dict]) -> str:
     out, title = [], None
     for key, s in lines.items():
@@ -162,12 +179,13 @@ def check(reply: dict, lines: dict[str, dict], question: str) -> dict:
 
 def prepare(model: LocalModel, lines: dict[str, dict]):
     """Load the model and let it read the claim, while the officer types the first question. Skipped when the model is in use."""
-    model.chat([{"role": "system", "content": f"{RULES}\n{as_text(lines)}"}, {"role": "user", "content": "Ready?"}], 1, wait=0.1)
+    model.chat([{"role": "system", "content": f"{RULES}\n{as_text({} if FEW_LETTERS else lines)}"}, {"role": "user", "content": "Ready?"}], 1, wait=0.1)
 
 
 def ask(model: LocalModel, question: str, lines: dict[str, dict], earlier: list[dict] = (), wait=90) -> dict:
-    messages = [{"role": "system", "content": f"{RULES}\n{as_text(lines)}"}]
-    for e in earlier:
+    seen = fewer(lines, question, FEW_LETTERS) if FEW_LETTERS else lines
+    messages = [{"role": "system", "content": f"{RULES}\n{as_text(seen)}"}]
+    for e in earlier[-1:] if FEW_LETTERS else earlier:
         messages += [{"role": "user", "content": e["question"]}, {"role": "assistant", "content": json.dumps(
             {"answer": e["answer"], "lines": [s["id"] for s in e["sources"]][:5], "found": e["found"]}, ensure_ascii=False)}]
     language = "Hindi" if re.search(r"[\u0904-\u0939]", question) else "English"  # the earlier questions can be in the other language

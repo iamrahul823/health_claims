@@ -71,6 +71,19 @@ class OfficerCase(PipelineCase):
     ACCEPT = {"round": 1, "decision": "approve", "payable": 23340}
 
 
+class Queue(OfficerCase):
+    def test_a_waiting_claim_says_how_many_are_before_it(self):
+        self.pipeline = Pipeline(self.store, FakeReader({}), SendingCore(), get=blank_pdf)
+        self.pipeline.one = lambda: False  # nothing is processed in this test
+        with running(create_app(self.pipeline)) as site:
+            for name in ("A1", "A2", "A3"):
+                self.store.add(name, "POL1", {"files": ["http://x/bill.pdf"], "network": True})
+            self.store.run("UPDATE claims SET status='processing' WHERE claim_id='A1'")
+            s = self.log_in(site)
+            numbers = {c["claim_id"]: c["number"] for c in s.get(site + "/api/claims").json()["claims"]}
+            self.assertEqual([s.get(f"{site}/api/claims/{numbers[n]}").json()["ahead"] for n in ("A1", "A2", "A3")], [0, 1, 2])
+
+
 class Login(OfficerCase):
     def test_nothing_is_open_without_login(self):
         with self.site() as site:

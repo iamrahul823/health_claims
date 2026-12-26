@@ -81,6 +81,10 @@ def serve():
     options = {"device": os.environ["STARR_OCR_DEVICE"]} if os.environ.get("STARR_OCR_DEVICE") else {}
     if os.environ.get("STARR_OCR_THREADS"):
         options["cpu_threads"] = int(os.environ["STARR_OCR_THREADS"])
+    if os.environ.get("STARR_OCR_FAST") == "1":  # for a server without a graphics card
+        # A smaller model finds the lines on a smaller copy of the page. The same model as before reads the words, at full size.
+        options |= {"text_detection_model_name": "PP-OCRv6_small_det", "text_recognition_model_name": "PP-OCRv6_medium_rec",
+                    "text_det_limit_side_len": 1280, "text_det_limit_type": "max"}
     model = PaddleOCR(lang="en", use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False,
                       enable_mkldnn=os.environ.get("STARR_OCR_MKLDNN", "0") == "1", **options)
 

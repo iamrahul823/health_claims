@@ -1,4 +1,5 @@
 """The web service. Start it with: uvicorn starr.api:app"""
+import hashlib
 import json
 import os
 import re
@@ -9,7 +10,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -29,6 +30,20 @@ HEADERS = {  # the browser runs only files from this server, and no other site c
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin", "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 }
+
+
+WEB = Path(__file__).parent / "web"
+
+
+def first_page() -> tuple[str, str]:
+    """index.html with the version of our page files in their address: /v/3f2a.../app.js. The browser can then keep them for good,
+    and after an update every file is the new one. All scripts are asked for at once, not one after the other."""
+    files = sorted(p for p in WEB.iterdir() if p.suffix in (".js", ".css"))
+    version = hashlib.sha256(b"".join(p.name.encode() + p.read_bytes() for p in files)).hexdigest()[:12]
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    early = "".join(f'<link rel="modulepreload" href="/v/{version}/{p.name}">\n' for p in files if p.suffix == ".js")
+    page = page.replace('href="/app.css"', f'href="/v/{version}/app.css"').replace('src="/app.js"', f'src="/v/{version}/app.js"')
+    return version, page.replace("</head>", early + "</head>")
 
 
 def is_upload(path: str) -> bool:
@@ -63,6 +78,8 @@ def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
     https = (os.environ.get("STARR_PUBLIC_URL") or "").startswith("https://")
     app.state.cookie = "__Host-starr" if https else "starr"  # with __Host- the browser accepts the cookie only over HTTPS
 
+    version, page = first_page()
+
     @app.middleware("http")
     async def protect(request: Request, call_next):
         size = request.headers.get("content-length", "0")
@@ -78,6 +95,10 @@ def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif response.status_code == 200 and request.url.path.startswith((f"/v/{version}/", "/fonts/")):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:  # the browser asks if its copy is still the newest, so an update is seen at once
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     app.include_router(officer.router)
@@ -107,7 +128,12 @@ def create_app(pipeline: Pipeline | None = None, helper=None) -> FastAPI:
             return {"status": claim["status"],
                     "result": {k: result[k] for k in ("decision", "payable_amount", "fields", "fraud_flags")} | {"claim_type": result.get("claim_type", "inpatient")} if result else None}
 
-    app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
+    @app.api_route("/", methods=["GET", "HEAD"])
+    def index():
+        return HTMLResponse(page)
+
+    app.mount(f"/v/{version}", StaticFiles(directory=WEB))
+    app.mount("/", StaticFiles(directory=WEB, html=True))
     return app
 
 

@@ -68,7 +68,8 @@ export function span(seconds) {
   if (seconds < 172800) return `${Math.round(seconds / 3600)} h`;
   return `${Math.floor(seconds / 86400)} days`;
 }
+export const planName = p => ({ SMART: 'Smart Health', FAMILY: 'Family Floater', SENIOR: 'Senior Care' })[p] || 'Unknown plan';
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-export const KIND = { bill: 'Hospital bill', bill_continued: 'Bill, next page', discharge: 'Discharge summary', id: 'Member ID card', prescription: 'Prescription', lab: 'Lab report', other: 'Other page' };
+export const KIND = { bill: 'Hospital bill', bill_continued: 'Bill, next page', bill_part: 'Separate bill, already in the main bill', discharge: 'Discharge summary', id: 'Member ID card', prescription: 'Prescription', lab: 'Lab report', other: 'Other page' };
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('calm');
 export const say = text => { document.querySelector('#say').textContent = text; };

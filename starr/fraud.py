@@ -37,6 +37,7 @@ class Page:
     room_days: int | None = None
     lines: list[tuple[str, Decimal]] = field(default_factory=list)
     printed_total: Decimal | None = None
+    sure_lines: bool = True  # every bill line was understood. If not, a wrong sum can be our own reading
     procedure: str | None = None
     bad_dates: dict[str, str] = field(default_factory=dict)  # dates that are printed but do not exist: {"admission": "31/02/2026"}
 
@@ -234,10 +235,10 @@ def check_totals(claim: ClaimPages, settings) -> list[Signal]:
         if p.printed_total is None:
             signals.append(Signal("amber", "", "The printed total was not found", [p.file]))
         elif abs(total - p.printed_total) > tolerance:
-            signals.append(Signal("red", "total_mismatch", f"The lines add up to {rupees(total)}. The printed total is {rupees(p.printed_total)}", [p.file]))
+            signals.append(Signal(*(("red", "total_mismatch") if p.sure_lines else ("amber", "")), f"The lines add up to {rupees(total)}. The printed total is {rupees(p.printed_total)}", [p.file]))
         rent = sum(room_lines(p), Decimal(0))
         if rent and p.room_rate and p.room_days and abs(p.room_rate * p.room_days - rent) > tolerance:
-            one = len(room_lines(p)) == 1  # with two kinds of room, one rate cannot explain the sum
+            one = len(room_lines(p)) == 1 and p.sure_lines  # with two kinds of room, one rate cannot explain the sum
             signals.append(Signal("red" if one else "amber", "total_mismatch" if one else "", f"Room rent is {rupees(rent)}. {rupees(p.room_rate)} x {p.room_days} days is {rupees(p.room_rate * p.room_days)}", [p.file]))
         for (label, amount), times in Counter((re.sub(r"\W", "", l.lower()), a) for l, a in p.lines).items():
             if times > 1:
@@ -266,6 +267,10 @@ def same_hospital(a, b, settings) -> bool:
     return bool(x and y) and like(x, y) >= settings["hospital_similarity"]
 
 
+def bill_name(p: Page) -> str:
+    return f"bill {p.bill_no}" if p.bill_no else "a bill whose number was not read"
+
+
 def share_of_equal_amounts(a: Page, b: Page) -> tuple[float, int]:
     x, y = Counter(v for _, v in a.lines), Counter(v for _, v in b.lines)
     same = sum((x & y).values())
@@ -291,9 +296,9 @@ def check_duplicates(claim: ClaimPages, earlier: list[ClaimPages], settings) -> 
                 elif hospital and share >= settings["same_bill_share"]:
                     # A short bill can be equal by chance, for example two cataract packages. Not for one person on the same days.
                     level = "red" if many or share == 1 and same >= 2 and person and x and x == y else "amber"
-                    found.setdefault(level, (f"{share:.0%} of the amounts are the same as bill {b.bill_no} in claim {old.claim_id}, with another bill number", a.file))
+                    found.setdefault(level, (f"{share:.0%} of the amounts are the same as {bill_name(b)} in claim {old.claim_id}{', with another bill number' if a.bill_no and b.bill_no else ''}", a.file))
                 elif hospital and share >= settings["same_bill_note_share"] and same >= 3 and person:  # different people often have equal fixed prices
-                    found.setdefault("amber", (f"{share:.0%} of the amounts are the same as bill {b.bill_no} in claim {old.claim_id}. Compare the two bills", a.file))
+                    found.setdefault("amber", (f"{share:.0%} of the amounts are the same as {bill_name(b)} in claim {old.claim_id}. Compare the two bills", a.file))
         # Family members can share a policy, so the patient must be the same person too.
         one_day = x and x == y and x[0] == x[1] and same_hospital(hospital_of(claim), hospital_of(old), settings)
         if x and y and code(claim.member.policy) == code(old.member.policy) and person and (x[0] < y[1] and y[0] < x[1] or one_day):
@@ -338,6 +343,19 @@ def check_treatment(claim: ClaimPages) -> list[Signal]:
     if not charged and any(OPERATION_NAME.search(n) for n in named):
         return [Signal("amber", "", f"The treatment is '{named[0]}', but the bill has no surgeon or operation charge. It may be a package", files)]
     return []
+
+
+def outside_india(kind: str, rows: list[str], settings=SETTINGS) -> str | None:
+    """Foreign money on a bill, or a foreign place at the top of a bill or discharge summary. The rest of a page can name a place
+    for another reason: 'came back from Nepal', or 'made in USA'."""
+    if kind not in ("bill", "bill_continued", "bill_part", "discharge"):
+        return None
+    money = "|".join(re.escape(m) for m in sorted(settings["foreign_money"], key=len, reverse=True))
+    if kind != "discharge" and (found := re.search(rf"(?<![A-Za-z$])({money})\s*\d|\d\s*({money})(?![A-Za-z])", "\n".join(rows))):
+        return found[1] or found[2]
+    places = "|".join(re.escape(p) for p in settings["foreign_places"])
+    found = re.search(rf"(?<!\w)({places})(?!\w)", "\n".join(rows[:6]), re.I)
+    return found[1] if found else None
 
 
 def check(claim: ClaimPages, earlier: list[ClaimPages], today: date, second: dict[str, Page] | None = None, settings=SETTINGS, test_until: date | None = None) -> list[Signal]:

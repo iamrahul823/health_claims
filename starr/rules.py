@@ -79,6 +79,7 @@ class Claim:
     claim_type: str = "hospitalisation"  # nobody chose a type, so it is found from the pages. Otherwise 'inpatient' or 'daycare'
     says_day_care: bool = False          # the discharge summary has the words "day care"
     network: bool | None = None
+    rooms: list = field(default_factory=list)  # (label, rate, days) for each room line, when the bill shows them: ICU 1 day, ward 3 days
     problems: list[str] = field(default_factory=list)  # found while reading the pages, for example a missing file
 
 
@@ -151,7 +152,16 @@ def line_group(label: str, settings=SETTINGS) -> str | None:
             core_score = SequenceMatcher(None, core, name_core).ratio()
             if score > best_score and core_score >= settings["label_core_similarity"]:
                 best, best_score = group, score
-    return best if best_score >= settings["label_similarity"] else None
+    return best if best_score >= settings["label_similarity"] else group_by_word(label, settings)
+
+
+def group_by_word(label: str, settings) -> str | None:
+    """Hospitals use many names for one thing: 'Bed charges - twin sharing', 'Drugs and IV fluids'. One clear word is enough,
+    in the order of the settings: 'Gloves for theatre' is gloves, 'Theatre consumables' is consumables."""
+    text = " ".join(re.findall(r"[a-z]+", re.sub(r"\b([a-z])\.", r"\1", label.lower())))  # "O.T." is "ot"
+    if re.search(settings["label_unclear_words"], text):
+        return None
+    return next((group for group, words in settings["line_words"].items() if re.search(rf"\b(?:{words})", text)), None)
 
 
 def room_limit(claim: Claim, settings=SETTINGS) -> Decimal:
@@ -235,7 +245,9 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
 
     room = [l for l in claim.lines if line_group(l.label, settings) == "room"]
     rent = sum((l.amount for l in room), Decimal(0))
-    if room and claim.claim_type != "daycare":  # day care has no room stay
+    if several_rooms(claim, settings):
+        pass  # every room line has its own rate and days
+    elif room and claim.claim_type != "daycare":  # day care has no room stay
         rate, days = claim.room_rate or None, claim.room_days or None
         nights = (claim.discharge - claim.admission).days if claim.discharge else 0
         from_dates = not (rate and days) and nights > 0 and days in (None, nights) and rent % nights == 0 and rate in (None, rent / nights)
@@ -254,6 +266,12 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
             problems.append("The bill has an ICU line, but the room is not marked as ICU")
         claim = replace(claim, room_rate=rate, room_days=days)
     return claim, problems, notes, True
+
+
+def several_rooms(claim: Claim, settings) -> bool:
+    """Two or more kinds of room on one bill, and each shows its rate and days."""
+    room = [l.label for l in claim.lines if line_group(l.label, settings) == "room"]
+    return len(room) > 1 and sorted(room) == sorted(label for label, _, _ in claim.rooms)
 
 
 def copay_applies(when: dict, claim: Claim) -> bool:
@@ -301,6 +319,15 @@ def calculate(claim: Claim, settings=None) -> Result:
     limit = room_limit(claim, settings)
     over_limit = bool(claim.room_rate) and claim.room_rate > limit
     room_left = limit * (claim.room_days or 0)  # shared by all room lines
+    allowed = {}
+    if several_rooms(claim, settings):
+        limits = {label: room_limit(replace(claim, is_icu="icu" in squash(label) or "intensive" in squash(label)), settings) for label, _, _ in claim.rooms}
+        allowed = {label: min(rate, limits[label]) * days for label, rate, days in claim.rooms}
+        charged = sum((rate * days for _, rate, days in claim.rooms), Decimal(0))
+        over_limit = sum(allowed.values(), Decimal(0)) < charged
+        if over_limit and not day_care:
+            limit, claim = sum(allowed.values(), Decimal(0)), replace(claim, room_rate=charged)  # the same proportion for the whole stay
+            problems.append("The bill has two kinds of room, and one is above the limit. The policy does not say which one reduces the other charges, so the average was used")
     for l in claim.lines:
         group = line_group(l.label, settings)
         pay, reason, clause = l.amount, "Payable in full", "2.1"
@@ -311,6 +338,8 @@ def calculate(claim: Claim, settings=None) -> Result:
             pay, reason, clause = Decimal(0), "Non-payable item", "5.1"
         elif day_care and group in ("room", "reduced_with_room") and over_limit:
             reason, clause = "Payable in full. A day-care claim has no room limit", day_care["clause"]
+        elif l.label in allowed and over_limit:
+            pay, reason, clause = min(l.amount, allowed[l.label]), f"Room limit for this room is {rupees(limits[l.label])} a day", "4.1"
         elif group == "room" and over_limit:
             pay = min(l.amount, room_left)
             room_left -= pay

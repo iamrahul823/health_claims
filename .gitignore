@@ -21,3 +21,4 @@ __pycache__/
 
 # Claims, page images and the database of a running server
 /data/
+/models/

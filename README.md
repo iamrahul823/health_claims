@@ -37,7 +37,7 @@ Everything runs on one server in Mumbai. No page is sent to an outside AI servic
 
 | Claims | Seen while building? | Right | Right decision, other amount | To an officer | Wrong |
 |---|---|---:|---:|---:|---:|
-| Official gold set, 20 | Yes | @GOLD@ |
+| Official gold set, 20 | Yes | 20 | 0 | 0 | 0 |
 | Blind test, first try, 38 | No | 1 | 4 | 18 | 15 |
 | Second blind test, first try, 18 | No | 2 | 2 | 11 | 3 |
 | The 38 blind claims again, after repairs | Yes | 32 | 1 | 4 | 1 |

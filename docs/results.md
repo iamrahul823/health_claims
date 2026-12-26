@@ -6,7 +6,25 @@ No test claim was approved with a wrong amount in the final runs. Printed and ph
 
 ## Sample claims from the challenge pack
 
-@SAMPLE@
+All 60 claims were read again from their scans on the server. Official answers exist for 20 of them.
+
+| The 20 claims with an official answer | Result |
+|---|---:|
+| Decision right | 20 of 20 |
+| Payable amount right | 20 of 20, error ₹0 |
+| Fields right: name, both dates, diagnosis, total | 100 of 100, F1 1.00 for each field |
+| Problems named in the official reasons | 2 of 2 flagged, no other flags |
+
+| Time for one claim, all 60 | Median | 9 of 10 within | Longest |
+|---|---:|---:|---:|
+| Fetching the files | 1.8 s | 2.3 s | 2.8 s |
+| Reading the pages | 21.9 s | 28.0 s | 35.9 s |
+| Waiting for the core system after the reading | 0.0 s | 0.0 s | 0.1 s |
+| Fraud checks | 0.0 s | 0.0 s | 17.9 s |
+| Money rules | 0.1 s | 0.2 s | 0.2 s |
+| Whole claim | 24.8 s | 32.1 s | 39.3 s |
+
+The longest fraud check includes reading a suspicious page a second time.
 
 We had these claims while we wrote the program, so they show that the rules are right. They do not show how it handles a hospital it has never seen.
 
@@ -50,7 +68,7 @@ The handwritten digits come from eight writers in NIST Special Database 19. The 
 
 Most of these claims have four to six pages. Some took longer than they should, because other claims were being uploaded to the same server.
 
-There is no charge for each page or model call. The server costs about ₹370 a day whether it is busy or not. @COST@
+There is no charge for each page or model call. The server costs about ₹370 a day whether it is busy or not. If it worked without a pause, one sample claim would cost about ₹0.11 and a typical Hindi test claim about ₹1. With few claims the real cost is higher, because the server is paid for either way.
 
 ## Not tested
 

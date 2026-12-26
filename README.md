@@ -26,6 +26,15 @@ Everything runs on one server in Mumbai. No page is sent to an outside AI servic
 
 ## Try it
 
+Test logins for the live link:
+
+| Role | Name | Password | Can do |
+|---|---|---|---|
+| Officer | `judge` | `local-demo-only-1` | Upload, correct and decide claims |
+| Supervisor | `judge2` | `local-demo-only-1` | Also confirm a rejection and see the audit trail |
+
+Every patient on the site is invented. Please do not upload papers of real patients.
+
 1. Open a claim and choose any amount. Its place on the bill is marked, and the clause opens as quoted text.
 2. Open the claim for policy STH2402368. One of its pages belongs to another person.
 3. Open **Rules** to see each clause beside what the program does, before and after 1 January 2027.
@@ -63,7 +72,7 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 
 | Part of the brief | Status | Not done |
 |---|---|---|
-| M1 Discovery and pilot plan | Written | Talks with real officers |
+| M1 Discovery and pilot plan | [Written](docs/plan.md) | Talks with real officers |
 | M2 Reading pages | Works for scans, photos, PDFs and new bill layouts | Tests with photos from a real phone |
 | M3 Payable amount | Works for all three policies, with a clause for each deduction | Starr's answer on the 5% line (see Limits) |
 | M4 Fraud checks | All four flags of the brief | An altered amount with a matching altered total |
@@ -82,7 +91,7 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 - A blurred or distant photo can cause a false warning. Photos taken with a real phone have not been tested.
 - If someone alters an amount and also the total, the bill still adds up and the program does not notice.
 - The policy does not say when a small deduction still counts as "approve". We use 5% of the bill. Starr has to confirm it.
-- One server with four processors is enough for a demonstration, not for 40,000 claims a month.
+- One server with four processors is enough for a demonstration, not for 40,000 claims a month. [The plan](docs/plan.md) covers the pilot and capacity.
 
 ## Run it
 

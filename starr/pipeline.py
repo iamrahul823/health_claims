@@ -24,7 +24,7 @@ from starr.handwriting import DOUBT, Handwriting, unsure
 from starr.local_model import CARD
 from starr.pages import Line, PageRead, date_parts, join_bills, read_page, row_texts
 from starr.reader import ReaderError
-from starr.rules import CHANGED_FROM, SETTINGS as RULES, VERSIONS, VERSIONS_2027, BillLine, Claim, calculate, rupees
+from starr.rules import CHANGED_FROM, SETTINGS as RULES, VERSIONS, VERSIONS_2027, BillLine, Claim, calculate, line_group, rupees
 from starr.store import MAX_ATTEMPTS, Store, now
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
@@ -216,23 +216,45 @@ def member_of(policy: dict | None, number: str, reads: list[PageRead]) -> Member
     return Member(first(p.patient for p in pages) or "", first(p.date_of_birth for p in pages), first(p.sex for p in pages), number, date.min)
 
 
+MEDICINES = re.compile(r"pharmac|medic|drug|tablet|\btab\b|capsule|\bcap\b|inject|\binj\b|syrup", re.I)
+TESTS = re.compile(r"\blab|path|diagnos|investig|\btests?\b|scan|x-?\s?ray|radiol|imaging|sonogra|ultraso|blood|urine|\becg|\becho", re.I)
+
+
+def bill_sorts(read: PageRead) -> set[str]:
+    return {"medicines" if MEDICINES.search(l.label) else "tests" if TESTS.search(l.label) else fraud.code(l.label) for l in read.lines}
+
+
+def is_separate(main: PageRead, other: PageRead, admission: date | None, discharge: date | None) -> bool:
+    """A pharmacy or laboratory bill that is surely not inside the main bill: the main bill has no such item at all.
+    When the main bill also has medicines, nobody can tell from the paper, and an officer decides."""
+    adds_up = all(r.page.printed_total == total_of(r.page) for r in (main, other))
+    simple = all(line_group(l.label) in ("paid_in_full", "not_payable") and l.amount > 0 for l in other.lines)
+    day = other.page.page_date
+    in_stay = bool(admission and discharge and day and admission <= day <= discharge)
+    return adds_up and simple and in_stay and any(line_group(l.label) == "room" for l in main.lines) and not bill_sorts(main) & bill_sorts(other)
+
+
 def build_claim(policy: dict | None, facts: dict, reads: list[PageRead], flags: list[str], problems: list[str]) -> Claim:
     bills = [r for r in reads if r.page.kind == "bill" and r.lines]
     summaries = [r for r in reads if r.page.kind == "discharge"]
     bill = bills[0] if bills else PageRead(Page("", "bill"))
     numbers = {fraud.code(r.page.bill_no) for r in bills} - {""}
-    if len(numbers) > 1:
-        problems = problems + [f"The claim has {len(numbers)} different bills. Only bill {bill.page.bill_no} was calculated"]
-    elif any(fraud.different_bills(bill.page, r.page) for r in bills[1:]):
-        problems = problems + [f"The claim has {len(bills)} different bills. Only the first one was calculated"]
-    medical = first(r for r in summaries + bills + reads if r.diagnosis) or PageRead(Page("", ""))
     admission = first(r.page.admission for r in [bill] + summaries)
     discharge = first(r.page.discharge for r in summaries + [bill])
+    others = [r for r in bills[1:] if fraud.different_bills(bill.page, r.page)]
+    lines = list(bill.lines)
+    if len(others) == 1 and len(bills) == 2 and is_separate(bill, others[0], admission, discharge):
+        lines += others[0].lines
+    elif len(numbers) > 1:
+        problems = problems + [f"The claim has {len(numbers)} different bills. Only bill {bill.page.bill_no} was calculated"]
+    elif others:
+        problems = problems + [f"The claim has {len(bills)} different bills. Only the first one was calculated"]
+    medical = first(r for r in summaries + bills + reads if r.diagnosis) or PageRead(Page("", ""))
     p, policy = bill.page, policy or {}
     return Claim(plan=policy.get("plan"), sum_insured=policy.get("sum_insured"), date_of_birth=policy.get("date_of_birth"), policy_start=policy.get("policy_start"),
                  admission=admission, discharge=discharge, diagnosis=medical.diagnosis, icd=medical.icd, procedure=medical.procedure,
                  room_rate=p.room_rate, room_days=p.room_days, is_icu=bill.is_icu, network=facts["network"], claim_type=facts["claim_type"], says_day_care=any(r.day_care for r in summaries), fraud_flags=flags, problems=problems,
-                 lines=[BillLine(l.label, l.amount, l.page) for l in bill.lines], rooms=[(label, Decimal(rate), days) for label, rate, days in bill.rooms])
+                 lines=[BillLine(l.label, l.amount, l.page) for l in lines], rooms=[(label, Decimal(rate), days) for label, rate, days in bill.rooms])
 
 
 def fields_of(claim: Claim, pages: ClaimPages) -> dict:

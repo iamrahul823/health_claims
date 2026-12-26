@@ -136,3 +136,11 @@ The claims we made are on the live site under **Test claims**. Their answers and
 ```
 python evals/blind_claims.py
 ```
+
+The text read from the pages of these 76 claims is in `evals/blind_pages.json.gz`, with changed first names and policy numbers. This command calculates all 76 again with the current code and compares them with the answers. It takes about half a minute and needs no server, AI model or challenge pack. It stops with an error if one claim is not right, and GitHub runs it on each push:
+
+```
+python evals/blind_claims.py --read
+```
+
+It checks everything after the reading of the pages, not the reading itself. All 76 are right today, because we repaired the faults that the first try showed. The first try is the fair measure.

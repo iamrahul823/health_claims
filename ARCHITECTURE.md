@@ -43,7 +43,7 @@ A claim starts a new round when the hospital sends more papers or a supervisor o
 | Open models on our own server | A paid AI service | No page leaves the server and there is no charge for a page | Slow without a graphics card: about four minutes for a Hindi claim |
 | Sending a doubtful bill to an officer | Using the most likely reading | No wrong payment in the final tests | More work for officers when the layout is new |
 | Finding amounts by checking that they add up | A template for each hospital | A new hospital needs no setup | A bill without a readable total goes to an officer |
-| Two different bills in one claim are a query, and only the first is calculated | Adding them | A pharmacy bill is often already inside the main hospital bill. Adding it would pay for it twice | An officer has to add a bill that is really separate |
+| A second bill is added only when it is surely separate: a pharmacy or laboratory bill from the days of the stay, and the main bill has no such item | Adding every bill | A pharmacy bill is often already inside the main hospital bill. Adding it would pay for it twice | In all other cases only the first bill is calculated and an officer decides |
 | SQLite and one queue | PostgreSQL and several workers | One file to back up, and duplicates are always found in order | One claim is read at a time. This is not enough for 40,000 claims a month |
 | A second model only for unclear Hindi parts | Reading every page with it | Less waiting | A mistake that PaddleOCR is sure about can stay |
 | The larger handwriting model switched off on the live server | Switching it on | Saves about 145 seconds on a page with difficult handwriting | Difficult English handwriting goes to an officer more often |

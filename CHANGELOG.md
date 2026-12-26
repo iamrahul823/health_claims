@@ -1,5 +1,16 @@
 # Changelog
 
+## 26 December 2026: second bills, and a check that anyone can repeat
+
+### What changed
+
+- **Second bill:** a pharmacy or laboratory bill is added to the hospital bill when it is surely separate. It must be from the days of the stay, both bills must add up, and the hospital bill must have no such item. In all other cases only the first bill is calculated and an officer decides.
+- **Repeatable check:** `python evals/blind_claims.py --read` calculates our 76 test claims again from the saved page text. GitHub runs it on each push.
+
+### Result
+
+All 76 claims are right with the current code. No saved result of an earlier claim changed.
+
 ## 26 December 2026: 40 more new claims
 
 ### What changed

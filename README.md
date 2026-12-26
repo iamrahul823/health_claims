@@ -93,7 +93,7 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 | M5 Officer screen | Works, with highlights on the page, overrides, corrections, letters and hospital replies | |
 | M6 Core system | Policy lookup, retries, and each decision sent once | |
 | M7 Change request | Works, by admission date | |
-| G1 Measurement | Three scripts in `evals/`. GitHub runs the tests on each push | The pages of our own test claims are on the live site, only their answers are in the repository |
+| G1 Measurement | Three scripts in `evals/`. GitHub runs the tests and our 76 test claims on each push | The repository has the text read from our own test pages. The page pictures are only on the live site |
 | G2 Audit trail | Works, sealed row by row | |
 | Bonus: Hindi handwriting | Partly. Printed Hindi is read well, handwriting often goes to an officer | |
 | Bonus: assistant for one claim | Works, 29 to 96 seconds when the model is needed | |

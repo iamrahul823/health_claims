@@ -10,6 +10,7 @@ from starr.rules import calculate
 from starr.store import Store
 from tests.test_fraud import claim, run
 from tests.test_pages import read
+from tests.test_pipeline import SUMMARY, PipelineCase, bill
 from tests.test_rules import make
 
 SIDE = """Bill No.                  SANJEEVANI HOSPITAL
@@ -90,6 +91,34 @@ class Samples(unittest.TestCase):
             store.run("UPDATE claims SET evidence=? WHERE claim_id=?", f'{{"claim_id": "{name}"}}', name)
         seen = lambda name: [e["claim_id"] for e in store.earlier(store.claim(name))]
         self.assertEqual((seen("TEST-A02"), seen("REAL2")), (["TEST-A01"], ["REAL1"]))
+
+
+PHARMACY = """CITY PHARMACY
+PHARMACY BILL
+Bill No: P/77
+Bill Date: {day}
+Patient: Meera Kulshreshtha
+Particulars  Amount
+Tablets and injections  4,200.00
+Saline  800.00
+TOTAL  {total}"""
+
+
+class TwoBills(PipelineCase):
+    def both(self, main, day="2026-10-11", total="5,000.00", name="A1"):
+        return self.run_claim({"bill_p1": main, "drugs_p1": PHARMACY.format(day=day, total=total), "sum_p1": SUMMARY}, claim_id=name)
+
+    def test_a_pharmacy_bill_is_added_when_the_main_bill_has_no_medicines(self):
+        without = bill(total="18,210.00").replace("Pharmacy  5,130.00\n", "")
+        r = self.both(without)
+        self.assertEqual((r["decision"], r["payable_amount"], r["fields"]["total_billed"], r["fraud_flags"]), ("approve", 23210, 23210, []))
+        self.assertTrue(any("two different bills" in s["message"] for s in r["signals"]))  # the officer still sees it
+
+    def test_otherwise_an_officer_decides(self):
+        without = bill("C/2", total="18,210.00").replace("Pharmacy  5,130.00\n", "")
+        for n, (main, more) in enumerate(((bill("C/9"), {}), (without, {"day": "2026-11-20"}), (without.replace("C/2", "C/3"), {"total": "6,000.00"}))):
+            r = self.both(main, name=f"B{n}", **more)
+            self.assertEqual(r["decision"], "query", more)
 
 
 if __name__ == "__main__":

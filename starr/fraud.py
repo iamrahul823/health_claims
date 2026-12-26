@@ -198,7 +198,9 @@ def check_dates(claim: ClaimPages, today: date, test_until: date | None = None) 
             elif day and day > last_day:
                 red(f"The {label} date {day} is in the future", p.file)
         if p.kind == "bill" and p.page_date and p.admission and p.page_date < p.admission:
-            red(f"The bill date {p.page_date} is before admission {p.admission}", p.file)
+            # Tests and medicines can be bought before the stay. That is no sign of fraud when the bill for the room is also there.
+            extra = not room_lines(p) and any(room_lines(q) for q in claim.pages if q.kind == "bill")
+            (amber if extra else red)(f"The bill date {p.page_date} is before admission {p.admission}", p.file)
         elif p.kind == "bill" and p.page_date and p.discharge and p.page_date < p.discharge:
             amber(f"The bill date {p.page_date} is before discharge {p.discharge}. It may be an interim bill", p.file)
     if future:  # one note for the whole claim

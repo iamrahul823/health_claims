@@ -383,7 +383,7 @@ ICU = re.compile(r"\bi\.?c\.?c?\.?u\b|intensive|\bccu\b", re.I)
 def rooms_in_text(text: str, lines: list[Line]) -> list[tuple[str, Decimal, int]]:
     """'ICU @ Rs 12,500/day x 2 + Single room @ Rs 6,250/day x 4', for two room lines of the bill. Rate x days must be exactly the
     amount of its line, and ICU goes with ICU. Otherwise nothing is returned."""
-    stated = [(p, *room_of(p)) for p in re.split(r"\s\+\s|;|\s(?:and|&)\s", text)]
+    stated = [(p, *room_of(p)) for p in re.split(r"\s\+\s|;|\s(?:and|&)\s|(?<=\d),\s*(?=[A-Za-z])", text)]
     left, out = [l for l in lines if line_group(l.label) == "room"], []
     if len(stated) < 2 or len(stated) != len(left) or not all(rate and days for _, rate, days in stated):
         return []

@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from starr.fraud import flags
 from starr.pages import Line, rooms_in_text
+from starr.rules import line_group
 from starr.rules import calculate
 from starr.store import Store
 from tests.test_fraud import claim, run
@@ -41,6 +42,7 @@ class Rooms(unittest.TestCase):
 
     def test_two_rooms_in_one_text(self):
         self.assertEqual(rooms_in_text(self.TEXT, self.lines()), [("ICU charges", 12500, 2), ("Room rent", 6250, 4)])
+        self.assertEqual(len(rooms_in_text(self.TEXT.replace(" + ", ", "), self.lines())), 2)  # a comma between the rooms
         self.assertEqual(rooms_in_text(self.TEXT, self.lines(room=26000)), [])  # the line does not prove the rate
         self.assertEqual(rooms_in_text("Single room @ Rs 6,250/day x 4", self.lines()), [])
 
@@ -93,6 +95,13 @@ class Samples(unittest.TestCase):
         self.assertEqual((seen("TEST-A02"), seen("REAL2")), (["TEST-A01"], ["REAL1"]))
 
 
+class ItemNames(unittest.TestCase):
+    def test_words_from_the_fifth_test(self):
+        for label, group in {"Sedation charges": "reduced_with_room", "Oncologist fees": "reduced_with_room", "Radiologist reporting": "paid_in_full",
+                             "Endoscopy suite charges": "procedure", "Suite room": "room", "Ambulance": None}.items():
+            self.assertEqual(line_group(label), group, label)
+
+
 PHARMACY = """CITY PHARMACY
 PHARMACY BILL
 Bill No: P/77
@@ -113,6 +122,12 @@ class TwoBills(PipelineCase):
         r = self.both(without)
         self.assertEqual((r["decision"], r["payable_amount"], r["fields"]["total_billed"], r["fraud_flags"]), ("approve", 23210, 23210, []))
         self.assertTrue(any("two different bills" in s["message"] for s in r["signals"]))  # the officer still sees it
+
+    def test_medicines_bought_before_the_stay_are_no_fraud(self):
+        early = PHARMACY.replace("Patient:", "Admission Date: 2026-10-10\nPatient:")
+        r = self.run_claim({"bill_p1": bill("C/5"), "drugs_p1": early.format(day="2026-10-05", total="5,000.00"), "sum_p1": SUMMARY}, claim_id="E1")
+        self.assertEqual((r["decision"], r["fraud_flags"]), ("query", []))
+        self.assertTrue(any("is before admission" in s["message"] for s in r["signals"]))
 
     def test_otherwise_an_officer_decides(self):
         without = bill("C/2", total="18,210.00").replace("Pharmacy  5,130.00\n", "")

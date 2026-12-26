@@ -64,10 +64,10 @@ Test claims are compared only with each other, so they cannot make a new claim l
 | Claims, read on the live server | Right | To an officer | Wrong |
 |---|---:|---:|---:|
 | Official answers of the challenge, 20 | **20** | 0 | 0 |
-| New claims in the style of the challenge, first try, 50 | **46** | 4 | 0 |
+| New claims in the style of the challenge, first try, 80 | **74** | 6 | 0 |
 | New claims with other bill designs, first try, 26 | **16** | 10 | 0 |
 
-The 76 new claims were written on 26 December, in two rounds, by AI agents that were not shown our code. Other agents solved them from the pages alone and agreed with every answer. Four of the 14 claims sent to an officer also had a false fraud warning. The causes could be repaired, and all 76 are right now.
+The 106 new claims were written on 26 December, in three rounds, by AI agents that were not shown our code. Other agents solved them from the pages alone and agreed with every answer. Four of the 16 claims sent to an officer also had a false fraud warning. The causes could be repaired, and all 106 are right now. The third round tests the change request: 28 of 30 right on the first try, 2 to an officer.
 
 Two earlier blind tests, with unusual and handwritten bills, went badly: 3 of 56 claims were fully right on the first try. They made us rebuild the bill reader. On the 20 official claims the program also cites exactly the same policy clauses as the official answers. [docs/results.md](docs/results.md) has every test, the time and cost of a claim, and how to repeat the measurement.
 
@@ -93,7 +93,7 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 | M5 Officer screen | Works, with highlights on the page, overrides, corrections, letters and hospital replies | |
 | M6 Core system | Policy lookup, retries, and each decision sent once | |
 | M7 Change request | Works, by admission date | |
-| G1 Measurement | Three scripts in `evals/`. GitHub runs the tests and our 76 test claims on each push | The repository has the text read from our own test pages. The page pictures are only on the live site |
+| G1 Measurement | Three scripts in `evals/`. GitHub runs the tests and our 106 test claims on each push | The repository has the text read from our own test pages. The page pictures are only on the live site |
 | G2 Audit trail | Works, sealed row by row | |
 | Bonus: Hindi handwriting | Partly. Printed Hindi is read well, handwriting often goes to an officer | |
 | Bonus: assistant for one claim | Works, 29 to 96 seconds when the model is needed | |
@@ -130,7 +130,7 @@ This project was built with Claude Code. It wrote most of the code, tests and te
 | 24 Dec | Wrote the change request | Ten new claims, before and after. The 60 sample claims had to give the same result |
 | 25 Dec | Separate agents wrote 56 blind claims without seeing the code | Another agent solved the first 38 from the papers alone and agreed with every answer |
 | 25 to 26 Dec | Rebuilt the bill reader, set up the server and wrote these pages | All tests, and every blind claim read again |
-| 26 Dec | Agents wrote 76 more claims in two rounds, and others solved them. The program read them on the live server | Each first score was saved before any repair. Then all saved claims were run through the old and the new code |
+| 26 Dec | Agents wrote 106 more claims in three rounds, and others solved them. The program read them on the live server | Each first score was saved before any repair. Then all saved claims were run through the old and the new code |
 
 The program itself uses PaddleOCR, IndicOCR and Qwen3-VL-4B, all on our own server.
 

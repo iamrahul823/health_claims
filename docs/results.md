@@ -2,11 +2,11 @@
 
 Measured on 26 December 2026 on the live version: one Google Cloud server in Mumbai with four processors, 15 GB of memory and no graphics card.
 
-On new claims in the style of the challenge, the program was right on 46 of 50 at the first try and sent the other 4 to an officer. With other bill designs it was right on 16 of 26 and sent 10 to an officer. None of the 76 claims was paid or rejected wrongly. Handwritten Hindi is still the weak part: half of those claims needed an officer.
+On new claims in the style of the challenge, the program was right on 74 of 80 at the first try and sent the other 6 to an officer. With other bill designs it was right on 16 of 26 and sent 10 to an officer. None of the 106 claims was paid or rejected wrongly. Handwritten Hindi is still the weak part: half of those claims needed an officer.
 
 ## New claims, first try
 
-AI agents wrote 76 claims in two rounds, 36 and then 40. They had the policy, a guide and pages from five sample claims, but not our code or the official answers. For each round a second agent solved the claims from the pages alone and agreed with every decision, amount and warning. We saved each first score before we changed anything.
+AI agents wrote 106 claims in three rounds: 36, 40 and 30. The third round tests the change request: 24 of its claims were admitted in 2027, and 6 in late 2026, when the old rules still apply. They had the policy, a guide and pages from five sample claims, but not our code or the official answers. For each round a second agent solved the claims from the pages alone and agreed with every decision, amount and warning. We saved each first score before we changed anything.
 
 | First try on the live server | Claims | Right | To an officer | Paid or rejected wrongly |
 |---|---:|---:|---:|---:|
@@ -14,16 +14,17 @@ AI agents wrote 76 claims in two rounds, 36 and then 40. They had the policy, a 
 | Round 1, other designs | 12 | 9 | 3 | 0 |
 | Round 2, style of the challenge | 26 | 22 | 4 | 0 |
 | Round 2, other designs | 14 | 7 | 7 | 0 |
-| **Both rounds** | **76** | **62** | **14** | **0** |
+| Round 3, change request, style of the challenge | 30 | 28 | 2 | 0 |
+| **All rounds** | **106** | **90** | **16** | **0** |
 
-Of the 14 claims that went to an officer, 4 also had a false fraud warning, all in round 2 with a new bill design.
+Of the 16 claims that went to an officer, 4 also had a false fraud warning, all in round 2 with a new bill design.
 
 | Also measured | Result |
 |---|---:|
-| Planted problems found | 15 of 15 |
-| Admitted in 2027, with the changed rules | 9 of 15 right, 6 to an officer |
-| Fields right: name, both dates, diagnosis, total | 371 of 380 |
-| Median time for a claim | 24 s and 25 s |
+| Planted problems found | 18 of 18 |
+| Admitted in 2027, with the changed rules | 31 of 39 right, 8 to an officer. In round 3 alone, 22 of 24 |
+| Fields right: name, both dates, diagnosis, total | 521 of 530 |
+| Median time for a claim | 24 s, 25 s and 26 s |
 
 What went wrong, and what we repaired:
 
@@ -37,8 +38,10 @@ What went wrong, and what we repaired:
 | 2 | A bill over two pages with a page total or a running balance | Reading, false warning |
 | 2 | Text from the next column taken for the name or the policy number | Reading, false warning |
 | 2 | The next dialysis of the same patient called a copy of the last one | Fraud check, false warning |
+| 3 | ICU and ward on one bill, with a comma between them | Reading |
+| 3 | "Sedation charges" not recognised | Item name |
 
-After the repairs all 76 are right, but they are no longer unseen.
+After the repairs all 106 are right, but they are no longer unseen.
 
 Three limits of this test. In round 1 the writing agent could see the titles of our working notes, though not their content or the code. In round 2, four claims used an invented person who was in hospital on the same days in an older test set, so the server also called them duplicates; we count them as compared only with their own set. And three of the nine field differences are deliberate: when the printed discharge date is before the admission, we give the admission date plus the room days, as the official answer to CLM016 does.
 
@@ -137,10 +140,10 @@ The claims we made are on the live site under **Test claims**. Their answers and
 python evals/blind_claims.py
 ```
 
-The text read from the pages of these 76 claims is in `evals/blind_pages.json.gz`, with changed first names and policy numbers. This command calculates all 76 again with the current code and compares them with the answers. It takes about half a minute and needs no server, AI model or challenge pack. It stops with an error if one claim is not right, and GitHub runs it on each push:
+The text read from the pages of these 106 claims is in `evals/blind_pages.json.gz`, with changed first names and policy numbers. This command calculates all 106 again with the current code and compares them with the answers. It takes about a minute and needs no server, AI model or challenge pack. It stops with an error if one claim is not right, and GitHub runs it on each push:
 
 ```
 python evals/blind_claims.py --read
 ```
 
-It checks everything after the reading of the pages, not the reading itself. All 76 are right today, because we repaired the faults that the first try showed. The first try is the fair measure.
+It checks everything after the reading of the pages, not the reading itself. All 106 are right today, because we repaired the faults that the first try showed. The first try is the fair measure.

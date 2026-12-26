@@ -10,7 +10,7 @@ from decimal import Decimal
 from itertools import combinations
 
 from starr import pages
-from starr.rules import line_group
+from starr.rules import is_item, line_group
 
 
 @dataclass
@@ -380,7 +380,7 @@ def read_bill(rows, file: str) -> Bill | None:
             total, box = the_total(billed, rows, totals)
             if total is None:  # the total in figures could not be read, but it is also there in words
                 total, box = next(((value, place) for value, place in said if value == billed), (None, None))
-            known = sum(line_group(l.label) is not None for _, l in lines)
+            known = sum(is_item(l.label) for _, l in lines)
             adds_up = complete and total and billed == total  # a column of zeros proves nothing
             if adds_up and known >= len(lines) / 2:
                 return Bill([l for _, l in lines], total, box, rooms_of(rows, lines), True)

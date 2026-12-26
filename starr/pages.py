@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from starr.diseases import read_code, split_joined
 from starr.fraud import Page
-from starr.rules import SETTINGS, line_group
+from starr.rules import SETTINGS, is_item, line_group
 
 
 @dataclass
@@ -419,7 +419,7 @@ def read_page(file: str, words: list[dict]) -> PageRead:
     lines, total, room, rooms, sure = [], None, None, [], True
     if kind in ("bill", "other"):
         lines, total, total_box, room = bill_table(rows, file) if kind == "bill" else ([], None, None, None)
-        sure = all(line_group(l.label) for l in lines)
+        sure = all(is_item(l.label) for l in lines)
         if lines and total and total == sum(l.amount for l in lines) and sum(line_group(l.label) == "room" for l in lines) < 2:
             table = None  # the usual reader has a bill that adds up
         kind = any_layout.kind_from_content(text, table, seen_dates) if kind == "other" else kind
@@ -493,7 +493,7 @@ def join_bills(reads: list[tuple[PageRead, list[dict]]]) -> list[PageRead]:
                 lines, total, box, _ = bill_table(rows_of(words), p.file, started=True)
             if lines or total is not None:
                 open_bill.lines += lines
-                open_bill.page = replace(open_bill.page, lines=[(l.label, l.amount) for l in open_bill.lines], printed_total=total, sure_lines=all(line_group(l.label) for l in open_bill.lines))
+                open_bill.page = replace(open_bill.page, lines=[(l.label, l.amount) for l in open_bill.lines], printed_total=total, sure_lines=all(is_item(l.label) for l in open_bill.lines))
                 read.page = replace(p, kind="bill_continued", lines=[], printed_total=None)
                 read.boxes["printed_total"] = box
                 out.append(read)

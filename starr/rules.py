@@ -33,6 +33,7 @@ def with_changes(old: dict, new: dict) -> dict:
 
 
 SETTINGS_2027 = with_changes(SETTINGS, CHANGES)
+ALL_ITEMS = SETTINGS_2027 | {"line_items": SETTINGS_2027["line_items"] | {"day_care": CHANGES["day_care"]["items_paid_in_full"]}}
 
 
 def rules_for(admission: date | None) -> dict:
@@ -153,6 +154,11 @@ def line_group(label: str, settings=SETTINGS) -> str | None:
             if score > best_score and core_score >= settings["label_core_similarity"]:
                 best, best_score = group, score
     return best if best_score >= settings["label_similarity"] else group_by_word(label, settings)
+
+
+def is_item(label: str) -> bool:
+    """Is this the name of a bill item, in the rules of any year? The pages are read before we know which rules apply."""
+    return line_group(label, ALL_ITEMS) is not None
 
 
 def group_by_word(label: str, settings) -> str | None:

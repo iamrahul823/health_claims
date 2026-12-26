@@ -141,6 +141,14 @@ class TheWordsOnThePage(unittest.TestCase):
         self.assertFalse(read_page("b", words("CITY HOSPITAL\nFINAL BILL\nWard: Day care")).day_care)
 
 
+    def test_a_day_care_item_is_a_known_item(self):
+        """A bill item that only the 2027 rules name is not a reading mistake, so a wrong total stays a fraud flag."""
+        text = "CITY HOSPITAL\nFINAL BILL\nBill No: C/1\nPatient: Meera Iyer\n{head}\n{item}{gap}18,000.00\nPharmacy                      4,000.00\n{end}27,000.00"
+        for head, end in (("Particulars                   Amount (Rs)", "TOTAL                         "), ("What we did                   Rupees", "To pay                        ")):
+            for item, sure in (("Dialysis charges", True), ("Chemotherapy drugs", True), ("Dxqlvw zzkrt", False)):
+                page = read_page("b", words(text.format(head=head, item=item, gap=" " * (30 - len(item)), end=end))).page
+                self.assertEqual((len(page.lines), page.printed_total, page.sure_lines), (2, Decimal(27000), sure), (head, item))
+
 BILL = """CITY HOSPITAL
 FINAL BILL
 Bill No: C/{n}

@@ -1,5 +1,26 @@
 # Changelog
 
+## 26 December 2026: bills in any layout, and the live server
+
+### Why
+
+On 38 claims that the program had never seen, it got one fully right. It found amounts by column headings that it knew, and a new hospital uses other headings.
+
+### What changed
+
+- **Bill reading:** for an unknown layout the program tries whole columns of amounts and accepts one only when the items add up to the printed total.
+- **Unclear readings:** a bill whose lines do not add up always goes to an officer. So does a claim where the dates on two pages differ by one digit that is easily misread and the reader was unsure.
+- **Policy:** two gaps are closed: papers sent more than 30 days after discharge, and treatment outside India.
+- **Rules page:** each clause is shown beside what the program does, before and after 1 January 2027.
+- **Assistant:** code answers the usual questions immediately. The model gets only the others.
+- **Claim list:** it shows which uploaded claims are waiting and their place in the queue, so an officer can leave the page.
+- **Server:** Docker and Caddy files for the live version.
+- **Measurement:** `evals/sample_claims.py` repeats our test on the sample claims.
+
+### Result
+
+Of the same 38 claims, 32 are now fully right. They are no longer unseen, so this shows the repairs and not how the program does on new layouts. All sets are in [docs/results.md](docs/results.md).
+
 ## 24 December 2026: change request M7
 
 Starr Health approved two changes for its new policy year. They apply to claims with an admission date on or after 1 January 2027.

@@ -1,0 +1,71 @@
+# Results
+
+Measured on 26 December 2026 on the live version: one Google Cloud server in Mumbai with four processors, 15 GB of memory and no graphics card.
+
+No test claim was approved with a wrong amount in the final runs. Printed and photographed English claims were read well. Handwritten Hindi was not: half of those claims needed an officer.
+
+## Sample claims from the challenge pack
+
+@SAMPLE@
+
+We had these claims while we wrote the program, so they show that the rules are right. They do not show how it handles a hospital it has never seen.
+
+## Claims made to test it
+
+Separate AI agents wrote these claims without seeing our code. Another agent then solved the first 38 from the papers alone and agreed with every expected decision, amount and warning. All patients and hospitals are invented.
+
+| Set | Claims | Right | Right decision, other amount | To an officer | Wrong |
+|---|---:|---:|---:|---:|---:|
+| **First try, never seen** | | | | | |
+| English, Hindi and trick claims, old bill reader | 38 | 1 | 4 | 18 | 15 |
+| Second set, new bill reader | 18 | 2 | 2 | 11 | 3 |
+| **After repairs, seen before** | | | | | |
+| English, unfamiliar layouts | 14 | 14 | 0 | 0 | 0 |
+| Trick claims: upside-down pages, corrections, unusual rules | 14 | 13 | 1 | 0 | 0 |
+| Hindi, printed and handwritten | 10 | 5 | 0 | 4 | 1 |
+| Real handwritten digits | 8 | 8 | 0 | 0 | 0 |
+| Second set * | 18 | 7 | 2 | 7 | 2 |
+| Bad photos * | 48 | 33 | 0 | 13 | 2 |
+
+\* Saved page text run through the present code. The other rows were read from the pictures on the server. One English claim (EN06) failed in that run and is counted after its repair and a new reading.
+
+The handwritten digits come from eight writers in NIST Special Database 19. The 48 bad photos were made with code from two claims, with eight kinds of damage at three strengths. Glare and shadow did no harm (12 of 12 right). Blur did the most (2 of 6 right).
+
+## What failed
+
+**A payment that should not have happened.** On its first try, claim XS11 was approved for ₹77,505. The bill was ₹91,505. One line had not been read, and the program noted the difference without stopping. A bill whose lines do not add up now always goes to an officer.
+
+**A fault we added ourselves.** A rule for totals that cannot be read also took "Carried forward" for the final total. A correct two-page bill (EN06) then looked wrong. We found it by reading every picture again on the server, and we now replay all saved claims after each change to the reader.
+
+**A missing warning that is still open.** In HI07, a Hindi laboratory report belongs to another man. The amount is right and the claim goes to an officer, who is told that the age does not fit. The "different person" warning itself is missing, because the page is handwritten and the reader is not sure enough.
+
+## Time and cost
+
+| | English | Hindi |
+|---|---:|---:|
+| Claims measured | 36 | 10 |
+| Median time for a claim | 33 s | 3 min 53 s |
+| Longest | 3 min 2 s | 5 min 40 s |
+| Of that, reading the pages (median) | 31 s | 3 min 37 s |
+
+Most of these claims have four to six pages. Some took longer than they should, because other claims were being uploaded to the same server.
+
+There is no charge for each page or model call. The server costs about ₹370 a day whether it is busy or not. @COST@
+
+## Not tested
+
+- Papers of real patients. We used none.
+- Photos taken with a real phone.
+- Many officers working at the same time, or the 40,000 claims a month that Starr receives.
+- An altered amount where the total was altered to match.
+
+## Repeat it
+
+With the challenge pack in `dataset/` and the server started with `STARR_EVAL_API=1` and `STARR_ALLOW_LOCAL_FILES=1`:
+
+```
+python evals/sample_claims.py http://127.0.0.1:8000 --data data --rupees-per-day 370
+python evals/change_request.py http://127.0.0.1:8000
+```
+
+The blind claims are not in this repository, so others cannot repeat that part.

@@ -1,175 +1,122 @@
 # Starr claims copilot
 
-Helps a health insurance officer decide a hospital claim. It works out the payable amount and gives a reason and a policy clause for every deduction. The officer makes the final decision.
+A health insurance officer opens a hospital claim and finds the pages already read, the payable amount worked out, and every deduction tied to a policy clause and a place on the bill. The officer decides.
 
-AI reads the pages, ordinary code calculates the money, a person decides.
+**Live: https://starr-claims.duckdns.org**
 
-## What works today
+![A claim open on the officer screen. The nursing charge is selected, marked on the bill, and shown with clause 4.2](docs/images/claim.png)
 
-This is work in progress. An officer can upload a claim, check every number against the scanned page and send a decision to the core system. There is no public server yet.
+*An invented claim. The room cost ₹9,000 a day and the policy pays ₹6,000, so nursing is paid in the same proportion: ₹2,400 of ₹3,600.*
 
-| Part | State |
-|---|---|
-| Money rules (`starr/rules.py`) | Built. Matches all 20 claims in the official gold set on decision, payable amount, total and clauses |
-| Disease recognition (`starr/diseases.py`) | Built. Uses the ICD-10 code, the name and the operation |
-| Fraud checks (`starr/fraud.py`) | Built. Finds the 7 problem claims we identified in the 60 sample claims and flags no other |
-| Page reading (`starr/reader.py`, `starr/pages.py`) | Built. PaddleOCR reads the text, ordinary code finds the page type, fields and bill lines with their place on the page |
-| Core system adapter (`starr/core_system.py`) | Built. Gets the policy, sends the officer's decision once and reads its status back |
-| Queue, retries, audit trail (`starr/pipeline.py`, `starr/store.py`) | Built |
-| Test API (`starr/api.py`) | Built |
-| Officer screen (`starr/web/`, `starr/officer.py`) | Built. Claim list, upload, review, decision, turnaround and audit trail |
-| Corrections (`starr/corrections.py`) | Built. An officer corrects a value that was read wrongly, and the claim is calculated again at once |
-| Letters (`starr/letters.py`) | Built. Query and decision letters in English and Hindi, from fixed sentences |
-| Login and roles (`starr/auth.py`) | Built. Officer and supervisor |
-| Assistant (`starr/assistant.py`) | Built. Answers questions about one claim and explains clauses, in English or Hindi |
-| Hindi pages (`starr/handwriting.py`) | Built. Tested on typed Hindi pages. Real handwritten forms are not tested yet |
-| Public server | Not built yet |
+## The problem
 
-## How an amount is calculated
+Starr's officers read 40,000 claims a month, 10 to 40 pages each, and a decision takes four days. Most of the work is finding a few numbers, applying the same clauses to them and noticing when two pages disagree. A tool that does this is only useful if the officer can check it faster than doing the work again.
 
-The claim is checked first. Missing or conflicting information gives `query`, never a payment without an officer. Then the rules run in a fixed order: waiting period, non-payable items, room limit, proportionate deduction, disease limit, co-pay, sum insured. From 2027 the sum insured comes before the co-pay. No AI is involved, so the same claim always gives the same answer.
+## How it works
 
-Limits, percentages and item names are in `starr/settings/policy_rules.json`, separate from the code. The changes for admissions from 1 January 2027 are in `policy_rules_2027.json`.
+![Architecture: five steps from scanned pages to a proposal, the AI models they use, and the links to the officer and the core system](docs/images/architecture.svg)
 
-One value there is our assumption, because the policy does not give it. A claim is approved instead of marked partial when non-payable items are the only cut and they are at most 5% of the bill.
+*Architecture. Yellow marks the only places where an AI model works.*
 
-## Change request: day care and hospitals outside the network
+Models turn pictures into text and answer the officer's questions. They never calculate an amount or decide a claim. Ordinary code does the arithmetic, so the same claim always gives the same answer and every step can be tested.
 
-For admissions from 1 January 2027, a day-care claim has no room limit, and a hospital outside the network brings a 15% co-pay, with at most 30% co-pay in total. The admission date chooses the rules, so a claim that is already in the queue keeps the rules of its own date. The [changelog](CHANGELOG.md) lists every change and the points we had to decide.
+A bill has to prove that it was read correctly: its lines must add up to its printed total. If they do not, or if a value is missing or two pages disagree, the claim goes to the officer as a query. When the reader itself was unsure, the program asks the officer to look and does not call it fraud.
 
-Ten new claims were drawn as scanned pages and sent through the test API with the real page reader, the SOAP sandbox and a GTX 1650 graphics card. The expected amounts were worked out by hand. We made these claims ourselves, so they show that the new rules work, not how well we read unknown layouts.
+Everything runs on one server in Mumbai. No page is sent to an outside AI service.
 
-| 24 December 2026 | Before | After |
+## Try it
+
+1. Open a claim and choose any amount. Its place on the bill is marked, and the clause opens as quoted text.
+2. Open the claim for policy STH2402368. One of its pages belongs to another person.
+3. Open **Rules** to see each clause beside what the program does, before and after 1 January 2027.
+4. Upload your own files under **New claim**. An English claim takes about half a minute, a Hindi one about four minutes.
+
+## Results
+
+"Right" means that the decision, the amount and the warnings all match the expected answer. "To an officer" means that the program did not trust its own reading and asked for a person. "Wrong" means a false or missing warning, or a wrong payment.
+
+| Claims | Seen while building? | Right | Right decision, other amount | To an officer | Wrong |
+|---|---|---:|---:|---:|---:|
+| Official gold set, 20 | Yes | @GOLD@ |
+| Blind test, first try, 38 | No | 1 | 4 | 18 | 15 |
+| Second blind test, first try, 18 | No | 2 | 2 | 11 | 3 |
+| The 38 blind claims again, after repairs | Yes | 32 | 1 | 4 | 1 |
+
+The gold set made the program look finished. The first blind test, with bill layouts it had never met, showed that it was not: it found the amounts by column headings that it knew. We rebuilt that part and tested again with new claims. It read more of them, and it still sent most to an officer.
+
+One claim in the second test was approved for ₹77,505 when the bill was ₹91,505. A line had not been read, and the program only noted that the total did not match. Such a bill now always goes to an officer. Since then no test claim has been approved with a wrong amount.
+
+[docs/results.md](docs/results.md) has every set, the time and cost of a claim, and how to repeat the measurement.
+
+### Change request: day care and hospitals outside the network
+
+For admissions from 1 January 2027, day care has no room limit and a hospital outside the network adds a 15% co-pay, with at most 30% in total. The admission date chooses the rules, so claims already in the queue keep theirs. Details are in the [changelog](CHANGELOG.md).
+
+| Ten new claims, 24 December 2026 | Before | After |
 |---|---:|---:|
-| New claims fully right | 0 of 10 | 10 of 10 |
-| Decision right | 1 of 10 | 10 of 10 |
-| Amount right (one is a query without a fixed amount) | 3 of 9 | 9 of 9 |
-| Claim type right | not reported | 10 of 10 |
-| Claims with a false fraud flag | 10 of 10 | 0 of 10 |
-| Official claims fully right | 20 of 20 | 20 of 20 |
-| 60 sample claims with any changed value | | 0 |
+| Fully right | 0 | 10 |
+| Decision right | 1 | 10 |
+| Amount right, of the 9 with a fixed amount | 3 | 9 |
+| Sample claims with a changed result, of 60 | | 0 |
 
-The false flags came from the date check: the new rules need dates that are still in the future today. On the test API such a date is now a note for testing, up to 31 December 2027. Uploads by an officer keep the fraud flag.
+## Feature status
 
-The last two rows use the page text that was saved on 22 December and run it through both versions of the code. The page reader did not change. The tenth claim was compared in the same way for the "before" column.
+| Part of the brief | Status | Not done |
+|---|---|---|
+| M1 Discovery and pilot plan | Written | Talks with real officers |
+| M2 Reading pages | Works for scans, photos, PDFs and new bill layouts | Tests with photos from a real phone |
+| M3 Payable amount | Works for all three policies, with a clause for each deduction | Starr's answer on the 5% line (see Limits) |
+| M4 Fraud checks | All four flags of the brief | An altered amount with a matching altered total |
+| M5 Officer screen | Works, with corrections, letters and hospital replies | |
+| M6 Core system | Policy lookup, retries, and each decision sent once | |
+| M7 Change request | Works, by admission date | |
+| G1 Measurement | Two scripts in `evals/` | The blind claims are not published |
+| G2 Audit trail | Works, sealed row by row | |
+| Bonus: Hindi handwriting | Partly. The weakest feature | |
+| Bonus: assistant for one claim | Works, 29 to 96 seconds when the model is needed | |
+| Bonus: Docker Compose | Works. The live version runs this way | |
 
-To repeat the ten claims, start the server with `STARR_EVAL_API=1` and `STARR_ALLOW_LOCAL_FILES=1` (only on your own computer), then run:
+## Limits
 
-```
-python evals/change_request.py http://127.0.0.1:8000
-```
+- Handwritten Hindi is the weakest part. Of ten Hindi test claims, five were right, four went to an officer and one missed a warning.
+- A blurred or distant photo can cause a false warning. Photos taken with a real phone have not been tested.
+- If someone alters an amount and also the total, the bill still adds up and the program does not notice.
+- The policy does not say when a small deduction still counts as "approve". We use 5% of the bill. Starr has to confirm it.
+- One server with four processors is enough for a demonstration, not for 40,000 claims a month.
 
-## How fraud is found
+## Run it
 
-| Flag | Raised when |
-|---|---|
-| `duplicate_bill` | The bill number is already in an earlier claim, at least 80% of the amounts match an earlier bill from the same hospital, a short bill of the same person and days is equal, or the same patient was already in hospital on those days |
-| `impossible_dates` | Discharge before admission, a day that does not exist, room days that do not fit the dates, a bill from before the admission, a future date (on the test API only a note, see above), admission before the policy started, or pages that disagree on the dates |
-| `total_mismatch` | The lines do not add up to the last printed total, the room rent is not rate times days, or two copies of a bill differ |
-| `name_age_mismatch` | Another name, age, sex, date of birth or policy number on any page |
-
-A red signal makes the claim a `query`. Small differences, such as one misread letter in a name, are notes for the officer. So is a bill that does not fit the treatment, for example a surgeon fee when the discharge summary names no operation.
-
-When the printed total cannot be found, even in a second reading, the claim is a `query`, because the lines cannot be checked.
-
-## The officer screen
-
-The scanned pages lie on the left, the numbers on the right. Choose a number, and its page comes forward with the exact place marked. The pages side can be made narrower or hidden (key H). It opens again by itself when a number is chosen. Each deduction shows its clause, quoted from the policy PDF.
-
-- The officer must tick every warning before deciding, and must give a reason to change a proposal.
-- An officer can only recommend a rejection. A supervisor confirms it, and only then does it go to the core system.
-- A supervisor can open a decided claim again. The earlier decision stays in the record.
-- Turnaround shows how long claims take. The audit trail is for supervisors.
-
-It is plain HTML, CSS and JavaScript, with no framework and no files from other sites. Animations stop when the computer asks for reduced motion.
-
-### When a page was read wrongly
-
-"Correct" beside a value opens the page at that place. The officer writes what the paper shows and why, and the claim is calculated again without reading anything twice. The old value, the new value, the reason and the name stay in the history.
-
-A correction could also hide a real problem. So when it removes a fraud warning or raises the amount, a supervisor must confirm the payment.
-
-### After a query
-
-The Letter tab makes the letter. It asks for the papers that clause 7.1 of the policy names and for what the warnings need, in plain words. It never says what we suspect and never names another claim. A decision letter shows every cut with its clause and says how to complain. No AI writes any of it: all sentences are in `starr/settings/letters.json`. The site prints or copies the letter and does not send it.
-
-When the hospital answers, "Add the reply" puts the new pages into the same claim. Only the new pages are read, corrections stay, and all checks run again.
-
-Every result stores which version of the rules made it, with a fingerprint of the rules file.
-
-## The assistant
-
-An officer can ask about one claim, or choose "Explain this for this claim" beside a clause. Qwen3-VL-4B runs on our own server, so no claim data leaves it. It cannot change an amount or a decision.
-
-A language model can sound sure and be wrong. In a first test it said the policy covers dental implants and named a section that does not say so. So the model never writes a quote. It gives an answer and the numbers of the lines it used, and ordinary code then:
-
-- shows the real text of those lines, and the place on the page
-- holds the answer back when it contains a number that is not in the claim
-- holds the answer back when it calls an amount payable and our calculation does not
-- shows the closest lines when the model finds nothing
-
-It can still draw a wrong conclusion from a real line, so the lines are always shown.
-
-## Hindi and difficult handwriting
-
-PaddleOCR reads every page first. When its average confidence is below 0.85, IndicOCR reads the page, or PaddleOCR-VL when the page is not Hindi. Ordinary code translates the labels, item names and common diseases, and compares names by their consonants, so "गीता मेनन" matches "Geeta Menon".
-
-The officer must compare every such page with the paper. A problem that is seen only on such a page makes the claim a `query`, and never a fraud flag.
-
-## Security
-
-| Risk | Protection |
-|---|---|
-| Guessed or stolen passwords | scrypt hashes, a limit on wrong attempts, sessions that end after 30 idle minutes or 10 hours |
-| Code hidden in a document or a name | Strict content security policy, and values are shown only as text |
-| A file link that points into our own network | The address is checked once and the connection goes to that same address |
-| Huge or broken files | Limits on size, pages, pixels and time |
-| A changed audit record | Each record seals the one before it, and the database refuses changes and deletions. Someone who controls the whole server could still rebuild the chain |
-| A changed result through the test API | The API cannot change uploaded or decided claims |
-
-The test API has no login, because the brief defines it that way. Keep `STARR_EVAL_API=0` unless it is needed.
-
-## When something goes wrong
-
-A failure on our side is never reported as fraud.
-
-| Problem | What happens |
-|---|---|
-| A dead link, a broken file or an unreadable page | The other pages are used, and the claim becomes a `query` with the reason |
-| A page seems to show fraud | It is read a second time at another size. If the two readings differ, the officer looks at it and no fraud flag is raised |
-| The core system loses the session, is busy or does not answer | New login and up to five more tries. After that the claim is a `query` |
-| The server stops during a claim | The claim goes back to the queue at the next start |
-| The same claim is sent twice | The first result is returned |
-| An error in our program | Three tries, then the status is `failed`, and the next claim continues |
-
-## Run the server
-
-Python 3.13. Copy `.env.example` to `.env` and fill it in.
+Python 3.13. Copy `.env.example` to `.env` and fill it in. The policy PDFs and sample claims come from the challenge pack and go in `dataset/`.
 
 ```
 python -m pip install -r requirements.txt -r requirements-reader.txt
+python -m starr.auth add asha officer "Asha Rao"
 python -m uvicorn starr.api:app --env-file .env
+python -m unittest
 ```
 
-Open http://127.0.0.1:8000. Accounts are made on the server only, and the command asks for the password:
+On a server, set `STARR_SITE` in `.env` and run `docker compose up -d --build`. The Hindi reader and the assistant need model files in `models/`; without them the rest still works.
 
-```
-python -m starr.auth add asha officer "Asha Verma"
-python -m starr.auth add ravi supervisor "Ravi Nair"
-```
+## AI usage log
 
-If you changed `STARR_DATA`, set it in the shell for this command too. Clause quotes need the three policy PDFs, see `STARR_POLICIES`. On a public server, use HTTPS and set `STARR_PUBLIC_URL`, so that the login cookie is sent only over HTTPS.
+This project was built with Claude Code. It wrote most of the code, tests and text. The author chose the scope and the models, and decided the open policy questions.
 
-The first claim takes longer, because the reading model must load. Use one server process: claims are handled in order of arrival, so that a duplicate is found on the later claim.
+| Date | What AI did | How it was checked |
+|---|---|---|
+| Until 22 Dec | Wrote the money rules, page reading, SOAP link, officer screen, assistant and Hindi reading | The 20 official answers and unit tests |
+| 24 Dec | Wrote the change request | Ten new claims, before and after. The 60 sample claims had to give the same result |
+| 25 Dec | Separate agents wrote 56 blind claims without seeing the code | Another agent solved the first 38 from the papers alone and agreed with every answer |
+| 25 to 26 Dec | Rebuilt the bill reader, set up the server and wrote these pages | All tests, and every blind claim read again |
 
-## Run the tests
+The program itself uses PaddleOCR, IndicOCR and Qwen3-VL-4B, all on our own server.
 
-```
-python -m unittest -v
-```
+## Where to look
 
-The tests use a pretend reader and a pretend core system. They need `requirements.txt`, but not the reading model or the internet.
-
-On 22 December 2026, all 60 sample claims went through the test API with the real reading model and the SOAP sandbox. The 20 official claims were right on decision, amount and all five fields. Half of the claims took 7 seconds or less and the slowest took 16.3, with a GTX 1650 graphics card. After the later changes on the same day the results were equal, with a middle time of 10.5 seconds while the laptop also did other work.
-
-The gold set test needs the challenge claims pack in `dataset/`, with `gold_set_20.json` directly inside. The two fraud tests on the 60 sample claims need page data made from the pack. Without these files those tests are skipped and the others still run. `tests/data/claims_60.json` holds the claim details we read from the pack.
+| File | What is there |
+|---|---|
+| [`starr/rules.py`](starr/rules.py) | Every rupee. Limits are in `starr/settings/` |
+| [`starr/any_layout.py`](starr/any_layout.py) | Reading a bill with an unknown layout |
+| [`starr/fraud.py`](starr/fraud.py) | Duplicate bills, impossible dates, wrong totals, another person |
+| [`starr/pipeline.py`](starr/pipeline.py) | The queue and the order of the steps |
+| [`starr/core_system.py`](starr/core_system.py) | SOAP sessions, retries, one decision sent once |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Diagram, data model, trade-offs, fraud rules, security, failures |

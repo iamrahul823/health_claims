@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 745" role="img" aria-label="Architecture of the Starr claims copilot">
+<style>text{font-family:"Segoe UI",Helvetica,Arial,sans-serif;fill:#172023}.t{font-size:19px;font-weight:600;text-anchor:middle}.b{font-size:16px;text-anchor:middle;fill:#35434a}.l{font-size:16px;fill:#526069}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#172023"/></marker></defs>
+<rect width="1300" height="745" fill="#ffffff"/>
+<rect x="262" y="24" width="265" height="62" rx="6" fill="#e6ebed" stroke="#172023" stroke-width="1.6" />
+<text x="394.5" y="50" class="t">Claims officer</text>
+<text x="394.5" y="74" class="b">in a web browser</text>
+<rect x="656" y="24" width="167" height="62" rx="6" fill="#e6ebed" stroke="#172023" stroke-width="1.6" />
+<text x="739.5" y="50" class="t">Test program</text>
+<text x="739.5" y="74" class="b">test API</text>
+<rect x="950" y="24" width="267" height="62" rx="6" fill="#e6ebed" stroke="#172023" stroke-width="1.6" />
+<text x="1083.5" y="50" class="t">Starr core system</text>
+<text x="1083.5" y="74" class="b">SOAP</text>
+<rect x="35" y="135" width="1210" height="540" rx="10" fill="#fbfcfc" stroke="#8a979d" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="52" y="161" class="l" text-anchor="start">One server in Mumbai</text>
+<rect x="65" y="182" width="167" height="86" rx="6" fill="#f8dc7e" stroke="#172023" stroke-width="1.6" />
+<text x="148.5" y="210" class="t">Assistant</text>
+<text x="148.5" y="233" class="b">Qwen3-VL-4B</text>
+<text x="148.5" y="254" class="b">on this server</text>
+<rect x="262" y="182" width="955" height="86" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="739.5" y="220" class="t">Officer screen and API</text>
+<text x="739.5" y="244" class="b">Shows the proposal, each clause and its place on the page. Takes corrections and the decision.</text>
+<polyline points="394,86 394,182" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="406" y="122" class="l" text-anchor="start">pages, decision</text>
+<polyline points="739,86 739,182" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="751" y="122" class="l" text-anchor="start">claims, results</text>
+<polyline points="1083,182 1083,86" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="1071" y="122" class="l" text-anchor="end">decision</text>
+<polyline points="232,225 262,225" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/>
+<polyline points="330,268 330,308 148,308 148,352" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="160" y="300" class="l" text-anchor="start">new claim</text>
+<rect x="65" y="352" width="167" height="118" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="148.5" y="396" class="t">Queue</text>
+<text x="148.5" y="419" class="b">Claims in order</text>
+<text x="148.5" y="440" class="b">of arrival</text>
+<rect x="262" y="352" width="167" height="118" rx="6" fill="#f8dc7e" stroke="#172023" stroke-width="1.6" />
+<text x="345.5" y="396" class="t">1. Read pages</text>
+<text x="345.5" y="419" class="b">Text and its place</text>
+<text x="345.5" y="440" class="b">on every page</text>
+<polyline points="232,411.0 262,411.0" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="459" y="352" width="167" height="118" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="542.5" y="386" class="t">2. Find values</text>
+<text x="542.5" y="408" class="b">Names, dates and</text>
+<text x="542.5" y="430" class="b">bill lines, checked</text>
+<text x="542.5" y="450" class="b">against the total</text>
+<polyline points="429,411.0 459,411.0" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="656" y="352" width="167" height="118" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="739.5" y="386" class="t">3. Add policy</text>
+<text x="739.5" y="408" class="b">Plan, sum insured.</text>
+<text x="739.5" y="430" class="b">Requested during</text>
+<text x="739.5" y="450" class="b">step 1</text>
+<polyline points="626,411.0 656,411.0" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="853" y="352" width="167" height="118" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="936.5" y="396" class="t">4. Check fraud</text>
+<text x="936.5" y="419" class="b">Pages against policy</text>
+<text x="936.5" y="440" class="b">and earlier claims</text>
+<polyline points="823,411.0 853,411.0" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="1050" y="352" width="167" height="118" rx="6" fill="#ffffff" stroke="#172023" stroke-width="1.6" />
+<text x="1133.5" y="386" class="t">5. Apply rules</text>
+<text x="1133.5" y="408" class="b">Limits, deductions</text>
+<text x="1133.5" y="430" class="b">and co-pay, each</text>
+<text x="1133.5" y="450" class="b">with its clause</text>
+<polyline points="1020,411.0 1050,411.0" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<polyline points="1133,352 1133,268" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="1121" y="316" class="l" text-anchor="end">proposal</text>
+<polyline points="1217,55 1272,55 1272,512 739,512 739,470" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="1205" y="503" class="l" text-anchor="end">policy</text>
+<polyline points="345,560 345,470" fill="none" stroke="#172023" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="65" y="560" width="364" height="88" rx="6" fill="#f8dc7e" stroke="#172023" stroke-width="1.6" />
+<text x="247.0" y="589" class="t">Page readers</text>
+<text x="247.0" y="612" class="b">PaddleOCR reads every page</text>
+<text x="247.0" y="633" class="b">IndicOCR reads unclear Hindi parts again</text>
+<rect x="459" y="560" width="758" height="88" rx="6" fill="#e6ebed" stroke="#172023" stroke-width="1.6" />
+<text x="838.0" y="600" class="t">SQLite database and files</text>
+<text x="838.0" y="622" class="b">Claims, page images, decisions and a sealed audit log.</text>
+<rect x="65" y="697" width="24" height="18" rx="3" fill="#f8dc7e" stroke="#172023" stroke-width="1.3"/>
+<text x="98" y="712" class="l" text-anchor="start">AI model</text>
+<rect x="200" y="697" width="24" height="18" rx="3" fill="#ffffff" stroke="#172023" stroke-width="1.3"/>
+<text x="233" y="712" class="l" text-anchor="start">Ordinary code</text>
+<rect x="375" y="697" width="24" height="18" rx="3" fill="#e6ebed" stroke="#172023" stroke-width="1.3"/>
+<text x="408" y="712" class="l" text-anchor="start">Outside system or storage</text>
+</svg>

@@ -16,7 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from starr.diseases import Disease, identify, squash
+from starr.diseases import GROUPS, Disease, identify, plain, squash
 
 FOLDER = Path(__file__).parent / "settings"
 SETTINGS = json.loads((FOLDER / "policy_rules.json").read_text(encoding="utf-8"))
@@ -276,6 +276,12 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
     return claim, problems, notes, True
 
 
+def clearly_cosmetic(claim: Claim, disease: Disease, settings) -> bool:
+    """The papers say it in so many words and nothing speaks against it. A nose operation alone can be for breathing, so an officer decides that."""
+    text = plain(f"{claim.diagnosis or ''} {claim.procedure or ''}")
+    return any(disease.groups == {g} and re.search(GROUPS[g]["clear"], text) and not re.search(GROUPS[g]["not_clear"], text) and not disease.doubts for g in settings["excluded"]["for"])
+
+
 def is_icu(label: str) -> bool:
     return "icu" in squash(label) or "intensive" in squash(label)
 
@@ -324,6 +330,10 @@ def calculate(claim: Claim, settings=None) -> Result:
     limited = disease.groups & {s["for"] for s in settings["sub_limits"]}
     unknown = not disease.groups and not disease.code
     (problems if in_wait or limited or unknown else notes).extend(disease.doubts)
+    if clearly_cosmetic(claim, disease, settings):
+        clause = settings["excluded"]["clause"]
+        lines = [LineResult(l.label, l.amount, Decimal(0), "Cosmetic treatment is excluded", clause, l.page) for l in claim.lines]
+        return finish(claim, billed, Decimal(0), lines, steps, notes, problems, settings)
     if disease.groups & set(settings["excluded"]["for"]):
         problems.append(f"The treatment may be excluded (clause {settings['excluded']['clause']})")
     if claim.discharge == claim.admission and not day_care:
@@ -376,9 +386,12 @@ def calculate(claim: Claim, settings=None) -> Result:
     for rule in settings["sub_limits"]:
         if rule["for"] in disease.groups:
             cap = Decimal(rule["rupees"][claim.plan])
-            if rule.get("per") == "eye" and payable > cap and re.search(r"both|bilateral|b/l|\bou\b|right and left|left and right", f"{claim.diagnosis} {claim.procedure}", re.I):
+            both = r"both|bilateral|b/l|\bou\b|right and left|left and right"
+            if rule.get("per") == "eye" and re.search(both, claim.procedure or "", re.I):
+                cap *= 2  # the operation was on both eyes
+            elif rule.get("per") == "eye" and payable > cap and re.search(both, claim.diagnosis or "", re.I):
                 problems.append(f"Both eyes are mentioned. The limit is {rupees(cap)} per eye, and one eye was used")
-            reduce_to(cap, f"{rule['for'].capitalize()} limit {rupees(cap)}", rule["clause"])
+            reduce_to(cap, f"{rule['for'].capitalize()} limit {rupees(cap)}" + (" for both eyes" if cap != Decimal(rule["rupees"][claim.plan]) else ""), rule["clause"])
     def sum_insured():
         reduce_to(Decimal(claim.sum_insured), f"Sum insured {rupees(claim.sum_insured)}", "1.3")
 

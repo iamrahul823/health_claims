@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from starr import assistant, clause_reader, letters, quick_answers, rulebook
 from starr.auth import TooManyTries
-from starr.core_system import CoreError
+from starr.core_system import CoreError, Refused
 from starr.corrections import NotPossible, second_person
 from starr.local_model import ModelError
 from starr.pipeline import INDIA
@@ -537,8 +537,11 @@ class Sender:
         except Exception as error:  # an answer in a form that we do not expect must not stop the decisions behind it
             problem = str(error) if isinstance(error, CoreError) else f"The answer of the core system was not understood ({type(error).__name__})"
             tries = d["tries"] + 1
-            self.store.run("UPDATE decisions SET tries=?, problem=?, sent=? WHERE claim_id=? AND round=?", tries, problem, "waiting" if tries < 10 else "problem", *key)
-            self.store.log(claim_id, "core system", "sending failed", error=problem, tries=tries)
+            # When the core system is down, we go on until it answers. A refusal needs a person at once, an odd answer after 10 tries.
+            stop = isinstance(error, Refused) or (not isinstance(error, CoreError) and tries >= 10)
+            self.store.run("UPDATE decisions SET tries=?, problem=?, sent=? WHERE claim_id=? AND round=?", tries, problem, "problem" if stop else "waiting", *key)
+            if stop or tries <= 10 or tries % 60 == 0:  # a long failure does not fill the audit trail
+                self.store.log(claim_id, "core system", "sending failed", error=problem, tries=tries)
             self.wake.wait(min(60, 5 * tries))
         return True
 

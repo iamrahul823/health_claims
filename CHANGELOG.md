@@ -7,6 +7,10 @@
 - **Room rent:** when a bill prints the same room again for each day, the limit now counts for every day.
 - **Day care:** a longer name such as "Lithotripsy (ESWL) procedure" is recognised.
 - **Patient name:** when a page of another person is in the claim, the result gives the name of the member, and the warning stays.
+- **Cosmetic treatment:** a claim that is clearly for cosmetic treatment gets the proposal to reject it (clause 5.2). An unclear one stays a query.
+- **Cataract:** when the operation was on both eyes, the limit counts for each eye, as clause 4.3 says.
+- **Room days:** fewer room days than nights are a question for the officer and no longer a fraud flag. More days than the stay had are still flagged.
+- **Core system:** a decision is sent again until the core system answers. Before, it stopped after ten tries.
 - **Hindi pages:** a label in two languages is found when only its English half was read.
 - **Test claims:** the 60 sample claims and our own test claims are on the live site, under their own tab. They are compared only with each other, wait behind all other claims and do not count in the turnaround numbers.
 - **Tests on GitHub:** every push runs them.

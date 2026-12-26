@@ -69,7 +69,7 @@ Test claims are compared only with each other, so they cannot make a new claim l
 
 The 36 new claims were written on 26 December by an AI agent that was not shown our code. A second agent solved them from the pages alone and agreed with every answer. The three claims sent to an officer had causes that we could repair, and they are right now.
 
-Two earlier blind tests, with unusual and handwritten bills, went badly: 3 of 56 claims were fully right on the first try. They made us rebuild the bill reader. [docs/results.md](docs/results.md) has every test, the time and cost of a claim, and how to repeat the measurement.
+Two earlier blind tests, with unusual and handwritten bills, went badly: 3 of 56 claims were fully right on the first try. They made us rebuild the bill reader. On the 20 official claims the program also cites exactly the same policy clauses as the official answers. [docs/results.md](docs/results.md) has every test, the time and cost of a claim, and how to repeat the measurement.
 
 ### Change request: day care and hospitals outside the network
 
@@ -93,7 +93,7 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 | M5 Officer screen | Works, with highlights on the page, overrides, corrections, letters and hospital replies | |
 | M6 Core system | Policy lookup, retries, and each decision sent once | |
 | M7 Change request | Works, by admission date | |
-| G1 Measurement | Two scripts in `evals/`. GitHub runs the tests on each push | Our own test claims are on the live site, not in the repository |
+| G1 Measurement | Three scripts in `evals/`. GitHub runs the tests on each push | The pages of our own test claims are on the live site, only their answers are in the repository |
 | G2 Audit trail | Works, sealed row by row | |
 | Bonus: Hindi handwriting | Partly. Printed Hindi is read well, handwriting often goes to an officer | |
 | Bonus: assistant for one claim | Works, 29 to 96 seconds when the model is needed | |

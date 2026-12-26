@@ -39,6 +39,7 @@ All 60 claims were read again from their scans on the server. Official answers e
 |---|---:|
 | Decision right | 20 of 20 |
 | Payable amount right | 20 of 20, error ₹0 |
+| Policy clauses cited, the same set as the official answer | 20 of 20 |
 | Fields right: name, both dates, diagnosis, total | 100 of 100, F1 1.00 for each field |
 | Problems named in the official reasons | 2 of 2 flagged, no other flags |
 
@@ -72,9 +73,15 @@ These were our first two blind tests, and they went badly. The first showed that
 | Second set * | 18 | 7 | 2 | 7 | 2 |
 | Bad photos * | 48 | 33 | 0 | 13 | 2 |
 
+One trick claim, a purely cosmetic operation, counted as right when it was a query. The program now proposes to reject it, because clause 5.2 excludes it.
+
 \* Saved page text run through the present code. The other rows were read from the pictures on the server. One English claim (EN06) failed in that run and is counted after its repair and a new reading.
 
 The handwritten digits come from eight writers in NIST Special Database 19. The 48 bad photos were made with code from two claims, with eight kinds of damage at three strengths. Glare and shadow did no harm (12 of 12 right). Blur did the most (2 of 6 right).
+
+## One decision through the real core system
+
+On 25 December we uploaded a copy of sample claim CLM010 to the live site and accepted its proposal, ₹44,145. The program sent the decision to Starr's test core, received a reference number and asked for the status. The core answered `DECIDED` with the same reference and amount. This took about 7 seconds and needed no second try. Lost answers, long failures and refusals are covered by unit tests with a simulated core.
 
 ## What failed
 
@@ -113,4 +120,8 @@ python evals/sample_claims.py http://127.0.0.1:8000 --data data --rupees-per-day
 python evals/change_request.py http://127.0.0.1:8000
 ```
 
-The claims we made are on the live site under **Test claims**. They are not in this repository, so this script does not repeat that part.
+The claims we made are on the live site under **Test claims**. Their answers and the first result of the program are in [`evals/blind_claims.json`](../evals/blind_claims.json), without names. This prints the table above and every claim that was not right:
+
+```
+python evals/blind_claims.py
+```

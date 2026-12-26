@@ -78,6 +78,12 @@ class Dates(unittest.TestCase):
         c.pages[0].room_days, c.pages[0].room_rate = 3, Decimal(4000)
         self.assertEqual(levels(c), ["amber"])
 
+    def test_only_more_room_days_than_the_stay_are_suspicious(self):
+        for days, expected in ((1, []), (2, []), (3, []), (4, ["impossible_dates"]), (9, ["impossible_dates"])):  # the stay is two nights
+            c = claim()
+            c.pages[0].room_days, c.pages[0].room_rate = days, Decimal(12000) / days
+            self.assertEqual(flags(run(c)), expected, days)
+
     def test_two_kinds_of_room_are_a_note(self):
         c = claim()
         c.pages[0].lines[0:1] = [("Room rent", Decimal(6000)), ("ICU charges", Decimal(6000))]

@@ -43,6 +43,7 @@ A claim starts a new round when the hospital sends more papers or a supervisor o
 | Open models on our own server | A paid AI service | No page leaves the server and there is no charge for a page | Slow without a graphics card: about four minutes for a Hindi claim |
 | Sending a doubtful bill to an officer | Using the most likely reading | No wrong payment in the final tests | More work for officers when the layout is new |
 | Finding amounts by checking that they add up | A template for each hospital | A new hospital needs no setup | A bill without a readable total goes to an officer |
+| Two different bills in one claim are a query, and only the first is calculated | Adding them | A pharmacy bill is often already inside the main hospital bill. Adding it would pay for it twice | An officer has to add a bill that is really separate |
 | SQLite and one queue | PostgreSQL and several workers | One file to back up, and duplicates are always found in order | One claim is read at a time. This is not enough for 40,000 claims a month |
 | A second model only for unclear Hindi parts | Reading every page with it | Less waiting | A mistake that PaddleOCR is sure about can stay |
 | The larger handwriting model switched off on the live server | Switching it on | Saves about 145 seconds on a page with difficult handwriting | Difficult English handwriting goes to an officer more often |
@@ -52,7 +53,7 @@ A claim starts a new round when the hospital sends more papers or a supervisor o
 | Flag | Raised when |
 |---|---|
 | `duplicate_bill` | The bill number is in an earlier claim, at least 80% of the amounts match an earlier bill of the same hospital, a short bill of the same person and days is equal, or the patient was already in hospital on those days |
-| `impossible_dates` | Discharge before admission, a day that does not exist, room days that do not fit the dates, a bill from before the admission, a future date, admission before the policy started, or pages that disagree |
+| `impossible_dates` | Discharge before admission, a day that does not exist, more room days than the stay had, a bill from before the admission, a future date, admission before the policy started, or pages that disagree |
 | `total_mismatch` | The lines do not add up to the printed total, the room rent is not rate times days, or two copies of a bill differ |
 | `name_age_mismatch` | Another name, age, sex, date of birth or policy number on any page |
 
@@ -92,7 +93,8 @@ Comparing the two found two model errors and two gaps in our program, which are 
 |---|---|
 | A dead link or a broken file | The other pages are used, and the claim becomes a query with the reason |
 | The core system is busy, slow or ends the session | New login and up to five more tries, then a query |
-| A decision was sent but no answer came | It is sent again with the same request number, then checked against the core's record |
+| A decision was sent but no answer came | It is sent again with the same request number until the core system answers, also after a restart. Then it is checked against the core's record |
+| The core system refuses a decision | The officer sees the reason at once and can send it again |
 | The server stops during a claim | The claim goes back to the queue at the next start |
 | An error in our program | Three tries, then the status is `failed` and the next claim continues |
 

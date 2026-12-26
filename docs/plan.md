@@ -55,6 +55,16 @@ flowchart LR
 
 The present build runs on one server in Mumbai. It uses only invented claims: the ones supplied for the challenge and test claims that we made. No real patient's papers were used.
 
+## Installing it: the week before the pilot
+
+| Day | Work | Finished when | Owner |
+|---|---|---|---|
+| 1 | Server in an Indian region, encrypted disk, access only from Starr's network | Compliance signs the hosting check | Starr IT |
+| 2 | Connect to a test copy of the core system. Send 20 decisions, including repeats and a cut connection | 20 recorded once each | Core system team and our engineer |
+| 3 | Load 50 closed claims, with approval from compliance. Compare the proposals with what was paid | Every difference has a written cause | Claims head and our engineer |
+| 4 | Create logins and train the five officers for two hours on closed claims | Each officer has decided five practice claims | Team leader |
+| 5 | Restore a backup, switch the copilot off and on, and call the support contact | The team has done each step once | Starr IT and our engineer |
+
 ## Four-week pilot
 
 | Week | What happens | Move on when |
@@ -64,6 +74,19 @@ The present build runs on one server in Mumbai. It uses only invented claims: th
 | 4. Decide | We compare with week 1 and review the misses | The targets below are met |
 
 After the pilot we add one team at a time. The sample audit continues.
+
+### When we stop
+
+The team leader checks these numbers every morning and may stop the pilot without asking anyone. Like the targets, they are proposals to agree with Starr.
+
+| What we see | What happens | Start again when |
+|---|---|---|
+| One page or value leaves the Indian region | Everything stops the same hour | Compliance agrees in writing |
+| One decision is posted twice, or with another amount | Sending stops. Officers enter decisions by hand | The cause is fixed and 20 test decisions pass |
+| One wrong payment that the copilot proposed without a warning | That type of claim goes back to today's process | The cause is fixed and all saved claims give the right answer again |
+| Fewer than 85% of the last 100 proposed amounts were right | Proposals are hidden, as in week 1 | 95% of the next 100 are right |
+| More than 3 of the last 10 fraud warnings were wrong | That warning becomes a plain note | Its rule is corrected and tested |
+| A claim waits more than 30 minutes for its proposal, twice in one day | New claims skip the copilot | The queue is empty and the cause is known |
 
 ## How we measure success
 
@@ -79,14 +102,14 @@ Agreement with officers can hide shared mistakes. So a senior officer also check
 
 ## Risks
 
-| Risk | What we do |
-|---|---|
-| Officers accept proposals without looking | Every warning must be ticked, changes need a reason, and there is no bulk approval |
-| Real scans are worse than the samples | The silent week shows it before any officer relies on a proposal. Doubtful pages go to an officer. Handwritten Hindi is our weakest part, so the pilot counts these claims separately |
-| An honest hospital or patient is flagged | A flag only sends the claim to an officer. Letters ask for papers and never say what we suspect |
-| The core system is slow or down | The decision is saved, retried with the same request number, and then checked against the core's record |
-| The policy changes | Limits are in a settings file with a version, and every result records the version that made it. The change for 1 January 2027 is built this way: the admission date chooses the rules |
-| Too many claims for one server | See below |
+| Risk | What we do | Owner |
+|---|---|---|
+| Officers accept proposals without looking | Every warning must be ticked, changes need a reason, and there is no bulk approval | Team leader |
+| Real scans are worse than the samples | The silent week shows it before any officer relies on a proposal. Doubtful pages go to an officer. Handwritten Hindi is our weakest part, so the pilot counts these claims separately | Our engineer |
+| An honest hospital or patient is flagged | A flag only sends the claim to an officer. Letters ask for papers and never say what we suspect | Fraud team lead |
+| The core system is slow or down | The decision is saved and sent again, with the same request number, until the core system answers. Then it is checked against the core's record. A refused decision goes back to the officer at once | Core system team |
+| The policy changes | Limits are in a settings file with a version, and every result records the version that made it. The change for 1 January 2027 is built this way: the admission date chooses the rules | Claims head |
+| Too many claims for one server | See below | Starr IT |
 
 **Going back.** Officers can return to today's process at any time. We stop new uploads, finish or check every decision that is waiting for the core system, and keep the audit trail.
 

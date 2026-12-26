@@ -183,7 +183,8 @@ def check_dates(claim: ClaimPages, today: date, test_until: date | None = None) 
                 red(f"Discharge {p.discharge} is before admission {p.admission}", p.file)
             elif p.room_days and (nights := (p.discharge - p.admission).days) != p.room_days and not (p.room_days == 1 and nights == 0):
                 # Some hospitals count the first and the last day. With two kinds of room, the days at the top are only for one of them.
-                usual = p.room_days == nights + 1 or len(room_lines(p)) > 1
+                # Fewer days than nights means that the hospital charged too little. That is a question, not a sign of fraud.
+                usual = p.room_days <= nights + 1 or len(room_lines(p)) > 1
                 (amber if usual else red)(f"The bill has {p.room_days} room days. The dates give {nights}", p.file)
         for name, text in p.bad_dates.items():
             # A handwritten 1 is often read as 7, twice in the same way: month 17 is month 11. Then the paper is probably right.

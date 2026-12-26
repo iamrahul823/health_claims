@@ -40,7 +40,7 @@ def rule_for(plan: str, number: str, settings: dict) -> Rule | None:
     if number == "5.1":
         return Rule(f"Pays nothing for: {', '.join(groups['not_payable'])}.", ("not_payable",), names=groups["not_payable"])
     if number == settings["excluded"]["clause"]:
-        return Rule("Stops the claim for an officer when the diagnosis or treatment looks cosmetic or self-inflicted. A foreign place at the top of a bill or discharge summary, or foreign money on a bill, gives a note to the officer.",
+        return Rule("Pays nothing when the papers clearly say that the treatment is cosmetic. When it only looks cosmetic, or self-inflicted, an officer decides. A foreign place at the top of a bill or discharge summary, or foreign money on a bill, gives a note to the officer.",
                     ("not_payable",), names=["cosmetic treatment", "self-inflicted injury", "treatment outside India"])
     if number == settings["documents"]["clause"]:
         most = FRAUD["papers_within_days"]

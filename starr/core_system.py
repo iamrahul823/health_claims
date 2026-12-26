@@ -24,6 +24,10 @@ class PolicyNotFound(CoreError):
     pass
 
 
+class Refused(CoreError):
+    """The core system understood the request and does not accept it. A new try cannot help."""
+
+
 class CoreSystem:
     def __init__(self, url=None, user=None, password=None, post=requests.post, sleep=time.sleep, clock=time.monotonic):
         self.url = url or os.environ.get("STARR_CORE_URL", "")
@@ -62,7 +66,7 @@ class CoreSystem:
                         if problem == "POLICY_NOT_FOUND":
                             raise PolicyNotFound(values.get("PolicyNumber"))
                         if problem == "INVALID_REQUEST":
-                            raise CoreError(f"{operation}: {tags.get('faultstring', problem)}")  # a new try cannot help
+                            raise Refused(f"{operation}: {tags.get('faultstring', problem)}")
                         if problem == "SESSION_EXPIRED":
                             self.token = None
                     else:

@@ -229,10 +229,14 @@ class DiseaseRecognition(unittest.TestCase):
             self.assertEqual(self.result(name, self.DAY_9).payable, 18600, name)
 
     def test_excluded_treatment_goes_to_the_officer(self):
-        for name in ("Cosmetic rhinoplasty", "Rhinoplasty", "Breast augmentation", "Self-inflicted injury", "Laceration of wrist (X78.9)"):
+        for name in ("Rhinoplasty", "Self-inflicted injury", "Laceration of wrist (X78.9)", "Cosmetic surgery after burn", "Non-cosmetic rhinoplasty", "Breast implant after mastectomy"):
             self.assertEqual(self.result(name, date(2020, 1, 1)).decision, "query", name)
-        r = self.result("Deformity of nose (M95.0)", date(2020, 1, 1), procedure="Aesthetic nose correction")
-        self.assertEqual(r.decision, "query")
+
+    def test_a_clearly_cosmetic_treatment_is_not_paid(self):
+        for name, procedure in (("Cosmetic rhinoplasty", ""), ("Breast augmentation", ""), ("Deformity of nose (M95.0)", "Aesthetic nose correction"), ("Obesity (E66.9)", "Liposuction")):
+            r = self.result(name, date(2020, 1, 1), procedure=procedure)
+            self.assertEqual((r.decision, r.payable, r.clauses), ("reject", 0, ["5.2"]), name)
+        self.assertEqual(self.result("Dengue fever (A90)", date(2020, 1, 1)).decision, "approve")
 
     def test_the_name_of_a_hospital_is_not_an_accident(self):
         self.assertEqual(self.result("Viral fever, City Trauma Centre", self.DAY_9).decision, "reject")
@@ -284,6 +288,9 @@ class CheckTheClaimFirst(unittest.TestCase):
     def test_both_eyes_go_to_the_officer(self):
         r = calculate(make({"Surgeon fees": 90000}, diagnosis="Cataract, both eyes"))
         self.assertEqual((r.decision, r.payable), ("query", 35000))
+        r = calculate(make({"Surgeon fees": 90000}, diagnosis="Cataract, both eyes", procedure="Phacoemulsification with IOL, both eyes"))
+        self.assertEqual((r.decision, r.payable), ("partial", 70000))  # the clause says "per eye"
+        self.assertEqual(calculate(make({"Surgeon fees": 90000}, diagnosis="Cataract", procedure="Phacoemulsification, right eye")).payable, 35000)
 
 
 class SettingsOnly(unittest.TestCase):

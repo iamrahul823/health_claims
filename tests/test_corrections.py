@@ -6,7 +6,7 @@ from datetime import date
 from types import SimpleNamespace
 
 from starr.corrections import NotPossible, read_value
-from starr.core_system import CoreError
+from starr.core_system import CoreError, Refused
 from starr.files import file_name
 from starr.officer import Sender, remark, save_files
 from starr.fraud import flags
@@ -155,6 +155,24 @@ class Sending(OfficerCase):
         self.assertTrue(sender.one())
         d = self.store.run("SELECT * FROM decisions")[0]
         self.assertEqual((d["sent"], d["tries"], "not understood" in d["problem"]), ("waiting", 1, True))
+
+    def test_a_long_failure_of_the_core_system_loses_no_decision(self):
+        core = SendingCore(fail=200)
+        sender = self.decision(core)
+        for _ in range(200):
+            sender.one()
+        self.assertEqual(self.store.run("SELECT sent, tries FROM decisions")[0]["sent"], "waiting")
+        self.assertEqual(self.store.run("SELECT count(*) n FROM events WHERE action='sending failed'")[0]["n"], 13)  # the first 10, then 60, 120 and 180
+        sender.one()
+        self.assertEqual((self.store.run("SELECT sent FROM decisions")[0]["sent"], len(core.sent)), ("confirmed", 1))
+
+    def test_a_refused_decision_goes_to_a_person_at_once(self):
+        class No(SendingCore):
+            def submit(self, *a):
+                raise Refused("SubmitClaimDecision: wrong amount")
+        self.decision(No()).one()
+        d = self.store.run("SELECT * FROM decisions")[0]
+        self.assertEqual((d["sent"], d["tries"], "wrong amount" in d["problem"]), ("problem", 1, True))
 
     def test_send_again(self):
         with self.site() as site:

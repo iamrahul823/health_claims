@@ -2,7 +2,7 @@
 
 Start the server with STARR_EVAL_API=1 and STARR_ALLOW_LOCAL_FILES=1 (only on your own computer) and an empty STARR_DATA folder, then:
     python evals/sample_claims.py http://127.0.0.1:8000 [--gold] [--data FOLDER] [--rupees-per-day N] [--save FILE]
---gold sends only the 20 gold claims. --data is the server's STARR_DATA folder and adds the time of each step.
+--gold sends only the 20 gold claims. --data is the server's STARR_DATA folder and adds the time of each step and the check of the policy clauses.
 --rupees-per-day is what your server costs. The claims pack must be in dataset/. It is not in this repository."""
 import argparse
 import functools
@@ -81,6 +81,8 @@ def main():
     if o.data:
         steps: dict[str, list] = {}
         with sqlite3.connect(o.data / "starr.db") as db:
+            cited = {i: json.loads(text)["clauses"] for i, text in db.execute("SELECT claim_id, result FROM claims WHERE status='ready'") if i in gold}
+            print(f"Policy clauses the same as in the official answer: {sum(sorted(v) == sorted(gold[i]['policy_clauses']) for i, v in cited.items())} of {len(cited)}")
             for (text,) in db.execute("SELECT result FROM claims WHERE status='ready'"):
                 for step, seconds in (json.loads(text).get("seconds") or {}).items():
                     steps.setdefault(step, []).append(seconds)

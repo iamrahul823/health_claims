@@ -2,7 +2,34 @@
 
 Measured on 26 December 2026 on the live version: one Google Cloud server in Mumbai with four processors, 15 GB of memory and no graphics card.
 
-No test claim was approved with a wrong amount in the final runs. Printed and photographed English claims were read well. Handwritten Hindi was not: half of those claims needed an officer.
+On new claims in the style of the challenge, the program was right on all 24 at the first try. With other bill designs it was right on 9 of 12 and sent the other 3 to an officer. No claim in this test was paid or rejected wrongly. Handwritten Hindi is still the weak part: half of those claims needed an officer.
+
+## New claims, first try
+
+An AI agent wrote 36 claims with 175 pages. It had the policy, a guide and pages from five sample claims, but not our code or the official answers. A second agent solved them from the pages alone and agreed with every decision, amount and warning. We saved the first score before we changed anything.
+
+| 36 claims, first try on the live server | Claims | Right | To an officer | Wrong |
+|---|---:|---:|---:|---:|
+| In the style of the challenge | 24 | 24 | 0 | 0 |
+| Plain tables | 6 | 6 | 0 | 0 |
+| Other designs: ledger, cash memo, Hindi, filled in by hand | 6 | 3 | 3 | 0 |
+
+| Also measured | Result |
+|---|---:|
+| Planted problems found | 7 of 7, no false warnings |
+| Admitted in 2027, with the changed rules | 4 of 6 right, 2 to an officer |
+| Fields right: name, both dates, diagnosis, total | 175 of 180 |
+| Median time for a claim | 24 s |
+
+The three claims that went to an officer, and what we repaired:
+
+- **The same room printed again for each day.** The program counted the room limit for one day only, so its amount was too low. This was a mistake in our calculation.
+- **"Lithotripsy (ESWL) procedure"** was not recognised as a day-care treatment.
+- **A diagnosis on a Hindi page** was missed, because the reader lost the Hindi word before "(Diagnosis)".
+
+After the repairs all 36 are right, but they are no longer unseen. The test has one weakness: the writing agent could see the titles of our working notes, though not their content or the code.
+
+Two of the five field differences are deliberate. When the printed discharge date is before the admission, we give the admission date plus the room days, as the official answer to CLM016 does.
 
 ## Sample claims from the challenge pack
 
@@ -26,11 +53,11 @@ All 60 claims were read again from their scans on the server. Official answers e
 
 The longest fraud check includes reading a suspicious page a second time.
 
-We had these claims while we wrote the program, so they show that the rules are right. They do not show how it handles a hospital it has never seen.
+We had these claims while we wrote the program, so they show that the rules are right. The new claims above show how it handles a bill it has never seen.
 
-## Claims made to test it
+## Harder claims: unusual, handwritten and Hindi
 
-Separate AI agents wrote these claims without seeing our code. Another agent then solved the first 38 from the papers alone and agreed with every expected decision, amount and warning. All patients and hospitals are invented.
+These were our first two blind tests, and they went badly. The first showed that the bill reader depended on column headings it knew, so we rebuilt it. The second led to more repairs. Separate AI agents wrote these claims without seeing our code. Another agent then solved the first 38 from the papers alone and agreed with every expected decision, amount and warning. All patients and hospitals are invented.
 
 | Set | Claims | Right | Right decision, other amount | To an officer | Wrong |
 |---|---:|---:|---:|---:|---:|
@@ -86,4 +113,4 @@ python evals/sample_claims.py http://127.0.0.1:8000 --data data --rupees-per-day
 python evals/change_request.py http://127.0.0.1:8000
 ```
 
-The blind claims are not in this repository, so others cannot repeat that part.
+The claims we made are on the live site under **Test claims**. They are not in this repository, so this script does not repeat that part.

@@ -10,7 +10,7 @@ The [README](README.md) says what the program does and how well. This page expla
 
 ## From files to a proposal
 
-1. The files go into a queue, and claims are handled in order of arrival. A duplicate bill is therefore found on the later claim.
+1. The files go into a queue, and claims are handled in order of arrival. A duplicate bill is therefore found on the later claim. Sample claims (`starr/samples.py`) wait behind all others and are compared only with each other, so they cannot make a new claim look like a duplicate.
 2. PaddleOCR reads each page and returns the text with its position.
 3. Code finds the page type, the fields and the bill lines by their labels. For an unknown layout it tries whole columns of amounts and accepts one when the items add up to the printed total. It never leaves out a single line to make the sum fit, because that would hide a wrong total.
 4. The policy comes from the core system. It is requested while the pages are being read, to save time.
@@ -80,7 +80,11 @@ Code answers the usual questions about a claim immediately. Other questions go t
 
 In an early test the model said that the policy covers dental implants. It does not. So the model may not write quotes. It returns an answer and the numbers of the lines it used, and code shows the real text of those lines. An answer is held back when it contains a number that is not in the claim, or calls an amount payable when the calculation does not. The model can still draw a wrong conclusion from a real line, which is why the lines are always shown.
 
-The same model read each policy clause once, without seeing our rules. Comparing the two found two model errors and two gaps in our program, which are now closed: papers sent more than 30 days after discharge, and treatment outside India.
+## Interpreting the policy clauses
+
+Qwen3-VL-4B read each policy clause once, without seeing our rules (`starr/clause_reader.py`). It returns what the clause does, its limits and a quote. Code refuses the reading when the quote or a number is not in the clause, and writes the sentence that the officer sees from the checked parts. The reading stands beside our rule on the Rules page and beside the clause in a claim. It never changes an amount.
+
+Comparing the two found two model errors and two gaps in our program, which are now closed: papers sent more than 30 days after discharge, and treatment outside India.
 
 ## When something fails
 

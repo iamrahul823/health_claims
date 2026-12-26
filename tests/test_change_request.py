@@ -100,6 +100,10 @@ class DayCare(unittest.TestCase):
             r = calculate(claim({line: 20000, "Pharmacy": 5000}, diagnosis=diagnosis, procedure=procedure))
             self.assertEqual((r.decision, r.payable, r.notes), ("approve", 25000, []), diagnosis)
 
+    def test_a_longer_name_of_a_day_care_treatment(self):
+        r = calculate(claim({"Lithotripsy (ESWL) procedure": 24000, "Pharmacy": 5000}, diagnosis="Kidney stones", procedure="Lithotripsy"))
+        self.assertEqual((r.decision, r.payable), ("approve", 29000))
+
     def test_day_care_items_are_unknown_on_a_hospital_stay(self):
         self.assertEqual(calculate(claim({"Procedure charges": 20000, "Pharmacy": 5000}, nights=2)).decision, "query")
 

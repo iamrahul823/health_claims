@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from starr.pages import join_bills, read_amount, read_date, read_page, with_spaces
+from starr.pages import BOTH_LANGUAGES, join_bills, read_amount, read_date, read_page, with_spaces
 
 
 def words(text):
@@ -92,6 +92,11 @@ class Layouts(unittest.TestCase):
         self.assertEqual((p.kind, p.patient, p.age, p.sex), ("discharge", "Leela Fernandes", 67, "F"))
         self.assertEqual((p.admission, p.discharge), (date(2026, 10, 3), date(2026, 10, 7)))
         self.assertEqual((r.diagnosis, r.icd, r.procedure), ("Acute appendicitis", "K358", "Laparoscopic appendectomy"))
+
+    def test_a_label_in_two_languages_when_the_hindi_word_was_not_read(self):
+        self.assertEqual(BOTH_LANGUAGES.fullmatch("I (Diagnosis)")[1], "Diagnosis")
+        self.assertIsNone(BOTH_LANGUAGES.fullmatch("DOB / Age"))  # a birth date is not an age
+        self.assertIsNone(BOTH_LANGUAGES.fullmatch("Dr (Patient)"))
 
     def test_the_doctor_is_not_the_patient(self):
         p = read("CITY HOSPITAL\nFINAL BILL\nDoctor Name: Dr. A. Rao\nHospital Name: City Hospital\nName: Leela Fernandes").page

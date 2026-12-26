@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS claims (
     request TEXT NOT NULL,                     -- what was sent to us, as JSON
     status TEXT NOT NULL,                      -- queued, processing, ready, failed
     round INTEGER NOT NULL DEFAULT 1,          -- goes up when new files arrive or a supervisor opens the claim again
-    source TEXT NOT NULL DEFAULT 'api',        -- api or upload
+    source TEXT NOT NULL DEFAULT 'api',        -- api, upload or sample (see starr/samples.py)
     opened_at TEXT,                            -- when an officer first looked at this round
     step TEXT NOT NULL DEFAULT '',             -- progress, for example 'page 3 of 5'
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -159,9 +159,9 @@ class Store:
         return True
 
     def take(self) -> sqlite3.Row | None:
-        """The oldest claim that waits. Claims are processed in order, because a duplicate is found on the later claim."""
+        """The oldest claim that waits. Claims are processed in order, because a duplicate is found on the later claim. Sample claims wait for all others."""
         with self.lock:
-            row = next(iter(self.run("SELECT claim_id FROM claims WHERE status='queued' ORDER BY number LIMIT 1")), None)
+            row = next(iter(self.run("SELECT claim_id FROM claims WHERE status='queued' ORDER BY source='sample', number LIMIT 1")), None)
             if row is None:
                 return None
             self.run("UPDATE claims SET status='processing', attempts=attempts+1 WHERE claim_id=?", row["claim_id"])
@@ -207,5 +207,7 @@ class Store:
                  json.dumps(evidence, ensure_ascii=False, default=str) if evidence else None, now(), claim["claim_id"], claim["request"])
 
     def earlier(self, claim) -> list[dict]:
+        """For the duplicate check. Sample claims are compared only with each other: a real claim must never be called a copy of a sample."""
         return [json.loads(r["evidence"]) for r in
-                self.run("SELECT evidence FROM claims WHERE number<? AND evidence IS NOT NULL ORDER BY number", claim["number"])]
+                self.run("SELECT evidence FROM claims WHERE number<? AND evidence IS NOT NULL AND (source='sample')=? ORDER BY number",
+                         claim["number"], claim["source"] == "sample")]

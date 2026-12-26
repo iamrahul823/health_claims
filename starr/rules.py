@@ -251,6 +251,8 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
 
     room = [l for l in claim.lines if line_group(l.label, settings) == "room"]
     rent = sum((l.amount for l in room), Decimal(0))
+    if several_rooms(claim, settings) and len({(rate, is_icu(label)) for label, rate, _ in claim.rooms}) == 1:  # a bill that prints the same room again for each day
+        claim = replace(claim, room_rate=claim.rooms[0][1], room_days=sum(days for _, _, days in claim.rooms), is_icu=claim.is_icu or is_icu(claim.rooms[0][0]), rooms=[])
     if several_rooms(claim, settings):
         pass  # every room line has its own rate and days
     elif room and claim.claim_type != "daycare":  # day care has no room stay
@@ -272,6 +274,10 @@ def tidy(claim: Claim, settings) -> tuple[Claim, list[str], list[str], bool]:
             problems.append("The bill has an ICU line, but the room is not marked as ICU")
         claim = replace(claim, room_rate=rate, room_days=days)
     return claim, problems, notes, True
+
+
+def is_icu(label: str) -> bool:
+    return "icu" in squash(label) or "intensive" in squash(label)
 
 
 def several_rooms(claim: Claim, settings) -> bool:
@@ -298,7 +304,8 @@ def calculate(claim: Claim, settings=None) -> Result:
     problems, notes = problems + type_problems + claim.problems, notes + type_notes
     day_care = settings["day_care"] if kind == "daycare" else None
     if day_care:
-        settings = settings | {"line_items": settings["line_items"] | {"day_care": day_care["items_paid_in_full"]}}
+        settings = settings | {"line_items": settings["line_items"] | {"day_care": day_care["items_paid_in_full"]},
+                               "line_words": settings["line_words"] | {"day_care": "|".join(day_care["procedures"])}}  # "Lithotripsy (ESWL) procedure"
     lines, steps = [], []
     if not can_calculate:
         lines = [LineResult(l.label, l.amount, Decimal(0), "Held for the officer. " + problems[0], "", l.page) for l in claim.lines]
@@ -327,8 +334,10 @@ def calculate(claim: Claim, settings=None) -> Result:
     room_left = limit * (claim.room_days or 0)  # shared by all room lines
     allowed = {}
     if several_rooms(claim, settings):
-        limits = {label: room_limit(replace(claim, is_icu="icu" in squash(label) or "intensive" in squash(label)), settings) for label, _, _ in claim.rooms}
-        allowed = {label: min(rate, limits[label]) * days for label, rate, days in claim.rooms}
+        limits = {label: room_limit(replace(claim, is_icu=is_icu(label)), settings) for label, _, _ in claim.rooms}
+        allowed = {}
+        for label, rate, days in claim.rooms:  # one name can stand on the bill more than once
+            allowed[label] = allowed.get(label, 0) + min(rate, limits[label]) * days
         charged = sum((rate * days for _, rate, days in claim.rooms), Decimal(0))
         over_limit = sum(allowed.values(), Decimal(0)) < charged
         if over_limit and not day_care:
@@ -345,7 +354,9 @@ def calculate(claim: Claim, settings=None) -> Result:
         elif day_care and group in ("room", "reduced_with_room") and over_limit:
             reason, clause = "Payable in full. A day-care claim has no room limit", day_care["clause"]
         elif l.label in allowed and over_limit:
-            pay, reason, clause = min(l.amount, allowed[l.label]), f"Room limit for this room is {rupees(limits[l.label])} a day", "4.1"
+            pay = min(l.amount, allowed[l.label])
+            allowed[l.label] -= pay
+            reason, clause = f"Room limit for this room is {rupees(limits[l.label])} a day", "4.1"
         elif group == "room" and over_limit:
             pay = min(l.amount, room_left)
             room_left -= pay

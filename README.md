@@ -18,11 +18,25 @@ Starr's officers read 40,000 claims a month, 10 to 40 pages each, and a decision
 
 *Architecture. Yellow marks the only places where an AI model works.*
 
-Models turn pictures into text and answer the officer's questions. They never calculate an amount or decide a claim. Ordinary code does the arithmetic, so the same claim always gives the same answer and every step can be tested.
+Each page is read and sorted as a bill, discharge summary, prescription, ID card, lab report or other. Code then takes out the fields and the bill lines, checks for fraud and applies the policy.
 
 A bill has to prove that it was read correctly: its lines must add up to its printed total. If they do not, or if a value is missing or two pages disagree, the claim goes to the officer as a query. When the reader itself was unsure, the program asks the officer to look and does not call it fraud.
 
 Everything runs on one server in Mumbai. No page is sent to an outside AI service.
+
+### What is kept out of the AI model, and why
+
+The payable amount, the decision and the fraud flags. Ordinary code makes all three, so the same reading always gives the same answer and every step can be tested. Models do three jobs: they turn pictures into text, answer an officer's questions about one claim, and interpret the policy clauses.
+
+For the clauses, the model reads each one without seeing our rules. It says what the clause does, which limits it sets and which words prove it. Code accepts the quote only if those words are in the policy, and then compares the reading with our rule. This found two gaps in our rules, now closed. The **Rules** page shows both side by side. The model's reading never changes an amount.
+
+### How an officer can trust a number
+
+Every deduction names its clause and marks its line on the scanned page. The officer can correct a value that was read wrongly, and the claim is calculated again at once. Overriding a proposal needs a reason, and the audit trail keeps it.
+
+### How the change request was handled
+
+The 2027 rules are a second settings file that holds only the differences, and the admission date chooses between them. We measured ten new claims before and after the change, and checked that none of the 60 sample claims moved. The [results](#change-request-day-care-and-hospitals-outside-the-network) are below.
 
 ## Try it
 
@@ -35,27 +49,27 @@ Test logins for the live link:
 
 Every patient on the site is invented. Please do not upload papers of real patients.
 
-1. Open a claim and choose any amount. Its place on the bill is marked, and the clause opens as quoted text.
-2. Open the claim for policy STH2402368. One of its pages belongs to another person.
-3. Open **Rules** to see each clause beside what the program does, before and after 1 January 2027.
-4. Upload your own files under **New claim**. An English claim takes about half a minute, a Hindi one about four minutes.
+1. Open **Test claims**. It has the 60 sample claims of the challenge (`SAMPLE-`) and the claims we made to test the program (`TEST-`).
+2. Open `SAMPLE-CLM010` and choose any amount. Its place on the bill is marked, and the clause opens as quoted text.
+3. Open `TEST-TH31`. Its discharge summary belongs to another person.
+4. Open **Rules** to see each clause beside what the program does, before and after 1 January 2027.
+5. Upload your own files under **New claim**. An English claim takes about half a minute, a Hindi one about four minutes.
+
+Test claims are compared only with each other, so they cannot make a new claim look like a duplicate.
 
 ## Results
 
-"Right" means that the decision, the amount and the warnings all match the expected answer. "To an officer" means that the program did not trust its own reading and asked for a person. "Wrong" means a false or missing warning, or a wrong payment.
+"Right" means that the decision, the amount and the warnings all match the expected answer. "To an officer" means that the program was not sure and asked for a person.
 
-| Claims | Seen while building? | Right | Right decision, other amount | To an officer | Wrong |
-|---|---|---:|---:|---:|---:|
-| Official gold set, 20 | Yes | 20 | 0 | 0 | 0 |
-| Blind test, first try, 38 | No | 1 | 4 | 18 | 15 |
-| Second blind test, first try, 18 | No | 2 | 2 | 11 | 3 |
-| The 38 blind claims again, after repairs | Yes | 32 | 1 | 4 | 1 |
+| Claims, read on the live server | Right | To an officer | Wrong |
+|---|---:|---:|---:|
+| Official answers of the challenge, 20 | **20** | 0 | 0 |
+| New claims in the style of the challenge, first try, 24 | **24** | 0 | 0 |
+| New claims with other bill designs, first try, 12 | **9** | 3 | 0 |
 
-The gold set made the program look finished. The first blind test, with bill layouts it had never met, showed that it was not: it found the amounts by column headings that it knew. We rebuilt that part and tested again with new claims. It read more of them, and it still sent most to an officer.
+The 36 new claims were written on 26 December by an AI agent that was not shown our code. A second agent solved them from the pages alone and agreed with every answer. The three claims sent to an officer had causes that we could repair, and they are right now.
 
-One claim in the second test was approved for ₹77,505 when the bill was ₹91,505. A line had not been read, and the program only noted that the total did not match. Such a bill now always goes to an officer. Since then no test claim has been approved with a wrong amount.
-
-[docs/results.md](docs/results.md) has every set, the time and cost of a claim, and how to repeat the measurement.
+Two earlier blind tests, with unusual and handwritten bills, went badly: 3 of 56 claims were fully right on the first try. They made us rebuild the bill reader. [docs/results.md](docs/results.md) has every test, the time and cost of a claim, and how to repeat the measurement.
 
 ### Change request: day care and hospitals outside the network
 
@@ -73,25 +87,25 @@ For admissions from 1 January 2027, day care has no room limit and a hospital ou
 | Part of the brief | Status | Not done |
 |---|---|---|
 | M1 Discovery and pilot plan | [Written](docs/plan.md) | Talks with real officers |
-| M2 Reading pages | Works for scans, photos, PDFs and new bill layouts | Tests with photos from a real phone |
-| M3 Payable amount | Works for all three policies, with a clause for each deduction | Starr's answer on the 5% line (see Limits) |
+| M2 Reading pages | Works for scans, photos, PDFs and new bill layouts. Each page is sorted by type | Tests with photos from a real phone |
+| M3 Payable amount | Works for all three policies, with a clause for each deduction. An AI model interprets each clause, with a checked quote | Starr's answer on the 5% line (see Limits) |
 | M4 Fraud checks | All four flags of the brief | An altered amount with a matching altered total |
-| M5 Officer screen | Works, with corrections, letters and hospital replies | |
+| M5 Officer screen | Works, with highlights on the page, overrides, corrections, letters and hospital replies | |
 | M6 Core system | Policy lookup, retries, and each decision sent once | |
 | M7 Change request | Works, by admission date | |
-| G1 Measurement | Two scripts in `evals/` | The blind claims are not published |
+| G1 Measurement | Two scripts in `evals/`. GitHub runs the tests on each push | Our own test claims are on the live site, not in the repository |
 | G2 Audit trail | Works, sealed row by row | |
-| Bonus: Hindi handwriting | Partly. The weakest feature | |
+| Bonus: Hindi handwriting | Partly. Printed Hindi is read well, handwriting often goes to an officer | |
 | Bonus: assistant for one claim | Works, 29 to 96 seconds when the model is needed | |
 | Bonus: Docker Compose | Works. The live version runs this way | |
 
 ## Limits
 
 - Handwritten Hindi is the weakest part. Of ten Hindi test claims, five were right, four went to an officer and one missed a warning.
-- A blurred or distant photo can cause a false warning. Photos taken with a real phone have not been tested.
+- Photos taken with a real phone have not been tested. A badly blurred photo can cause a false warning.
 - If someone alters an amount and also the total, the bill still adds up and the program does not notice.
-- The policy does not say when a small deduction still counts as "approve". We use 5% of the bill. Starr has to confirm it.
-- One server with four processors is enough for a demonstration, not for 40,000 claims a month. [The plan](docs/plan.md) covers the pilot and capacity.
+- The policy does not say when a small deduction still counts as "approve". We use 5% of the bill, and Starr has to confirm it.
+- One server without a graphics card is enough for a demonstration, not for 40,000 claims a month. [The plan](docs/plan.md) covers capacity.
 
 ## Run it
 
@@ -116,6 +130,7 @@ This project was built with Claude Code. It wrote most of the code, tests and te
 | 24 Dec | Wrote the change request | Ten new claims, before and after. The 60 sample claims had to give the same result |
 | 25 Dec | Separate agents wrote 56 blind claims without seeing the code | Another agent solved the first 38 from the papers alone and agreed with every answer |
 | 25 to 26 Dec | Rebuilt the bill reader, set up the server and wrote these pages | All tests, and every blind claim read again |
+| 26 Dec | One agent wrote 36 more claims and another solved them. The program read them on the live server | The first score was saved before any repair. Then all saved claims were run through the old and the new code |
 
 The program itself uses PaddleOCR, IndicOCR and Qwen3-VL-4B, all on our own server.
 
@@ -125,6 +140,7 @@ The program itself uses PaddleOCR, IndicOCR and Qwen3-VL-4B, all on our own serv
 |---|---|
 | [`starr/rules.py`](starr/rules.py) | Every rupee. Limits are in `starr/settings/` |
 | [`starr/any_layout.py`](starr/any_layout.py) | Reading a bill with an unknown layout |
+| [`starr/clause_reader.py`](starr/clause_reader.py) | The AI reading of each policy clause, and the checks on it |
 | [`starr/fraud.py`](starr/fraud.py) | Duplicate bills, impossible dates, wrong totals, another person |
 | [`starr/pipeline.py`](starr/pipeline.py) | The queue and the order of the steps |
 | [`starr/core_system.py`](starr/core_system.py) | SOAP sessions, retries, one decision sent once |

@@ -573,7 +573,7 @@ def slow(values) -> float | None:
 def metrics(request: Request, user: dict = Depends(person)):
     store = store_of(request)
     rows = store.run("SELECT c.*, d.decision AS final, d.at AS decided_at, d.reason_code, d.officer, d.sent, d.proposed_decision, d.proposed_payable, d.payable AS final_payable "
-                     "FROM claims c LEFT JOIN decisions d ON d.claim_id=c.claim_id AND d.round=c.round")
+                     "FROM claims c LEFT JOIN decisions d ON d.claim_id=c.claim_id AND d.round=c.round WHERE c.source!='sample'")
     ready = [r for r in rows if r["status"] == "ready"]
     decided = [r for r in ready if r["final"]]
     results = {r["number"]: json.loads(r["result"]) for r in ready}

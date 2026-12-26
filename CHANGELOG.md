@@ -1,5 +1,20 @@
 # Changelog
 
+## 26 December 2026: 36 new claims, and test claims on the live site
+
+### What changed
+
+- **Room rent:** when a bill prints the same room again for each day, the limit now counts for every day.
+- **Day care:** a longer name such as "Lithotripsy (ESWL) procedure" is recognised.
+- **Patient name:** when a page of another person is in the claim, the result gives the name of the member, and the warning stays.
+- **Hindi pages:** a label in two languages is found when only its English half was read.
+- **Test claims:** the 60 sample claims and our own test claims are on the live site, under their own tab. They are compared only with each other, wait behind all other claims and do not count in the turnaround numbers.
+- **Tests on GitHub:** every push runs them.
+
+### Result
+
+On 36 new claims, 33 were right on the first try and 3 went to an officer. After the repairs all 36 are right. We ran the saved pages of all earlier test claims and of the 60 sample claims through the old and the new code: no decision, amount or warning changed.
+
 ## 26 December 2026: bills in any layout, and the live server
 
 ### Why

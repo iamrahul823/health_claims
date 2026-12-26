@@ -238,8 +238,9 @@ def build_claim(policy: dict | None, facts: dict, reads: list[PageRead], flags: 
 def fields_of(claim: Claim, pages: ClaimPages) -> dict:
     """The five fields of the test API."""
     name = fraud.patient(pages) if any(p.patient for p in pages.pages) else None
-    if name and pages.member.name and fraud.compare_name(name, pages.member.name, fraud.SETTINGS) == "":
-        name = pages.member.name  # the same name: use the spelling of the core system ("lyer" is "Iyer")
+    names = [name] + [p.patient for p in pages.pages if p.kind in ("bill", "discharge")]
+    if name and pages.member.name and any(n and fraud.compare_name(n, pages.member.name, fraud.SETTINGS) == "" for n in names):
+        name = pages.member.name  # the spelling of the core system ("lyer" is "Iyer"). A page of another person does not change whose claim it is
     period = fraud.stay(pages)
     discharge = claim.discharge
     if period and discharge and claim.admission and discharge < claim.admission:
@@ -483,7 +484,7 @@ class Pipeline:
         reads = [hindi_name(x, member, notes) if work.by_hand.get(x.page.file) == "hindi" and (x.page.file, "patient") not in fixed else x for x in work.reads]
         earlier = [from_evidence(e) for e in self.store.earlier(claim)]
         today, hand_problems = self.today(), []
-        test_until = day(fraud.SETTINGS["test_api_accepts_dates_until"]) if claim["source"] == "api" else None
+        test_until = day(fraud.SETTINGS["test_api_accepts_dates_until"]) if claim["source"] in ("api", "sample") else None
 
         def look():
             pages = ClaimPages(claim["claim_id"], member, [r.page for r in reads])

@@ -65,12 +65,14 @@ function login() {
 }
 
 // ---------- list of claims ----------
+const sample = c => c.source === 'sample'; // see starr/samples.py
 const FILTERS = {
-  todo: ['To decide', c => c.status === 'ready' && !c.final],
-  warn: ['Warnings', c => c.status === 'ready' && !c.final && c.flags.length],
+  todo: ['To decide', c => c.status === 'ready' && !c.final && !sample(c)],
+  warn: ['Warnings', c => c.status === 'ready' && !c.final && c.flags.length && !sample(c)],
   committee: ['To confirm', c => c.sent === 'committee'],
-  work: ['Being read', c => ['queued', 'processing', 'failed'].includes(c.status)],
+  work: ['Being read', c => ['queued', 'processing', 'failed'].includes(c.status) && !sample(c)],
   done: ['Decided', c => c.final && c.sent !== 'committee'],
+  samples: ['Test claims', sample],
   all: ['All', () => true],
 };
 export const DECISION = { approve: 'Approve', partial: 'Approve part', reject: 'Reject', query: 'Query' };
@@ -82,6 +84,7 @@ const hours = c => (Date.now() - new Date(c.received_at)) / 36e5;
 export function shown() {
   const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
   const list = state.claims.filter(FILTERS[state.filter][1]).filter(c => { const t = `${c.claim_id} ${c.patient} ${c.diagnosis} ${c.policy_number}`.toLowerCase(); return words.every(w => t.includes(w)); });
+  if (state.filter === 'samples') return list.sort((a, b) => a.claim_id < b.claim_id ? -1 : 1);
   return state.filter === 'done' || state.filter === 'all' ? list : list.sort((a, b) => a.received_at < b.received_at ? -1 : 1);
 }
 
@@ -117,8 +120,8 @@ async function claims() {
   function draw() {
     const all = state.claims, todo = all.filter(FILTERS.todo[1]), list = shown();
     const oldest = Math.max(0, ...todo.map(hours));
-    head.textContent = todo.length ? plural(todo.length, 'claim') + ' to decide' : 'Nothing is waiting for you';
-    sub.textContent = !todo.length ? 'New claims appear here when their pages have been read.'
+    head.textContent = state.filter === 'samples' ? plural(all.filter(sample).length, 'test claim') : todo.length ? plural(todo.length, 'claim') + ' to decide' : 'Nothing is waiting for you';
+    sub.textContent = state.filter === 'samples' ? 'The sample claims of the challenge, and claims made to test the program. They are compared only with each other.' : !todo.length ? 'New claims appear here when their pages have been read.'
       : oldest > LIMIT ? `The oldest has waited ${span(oldest * 3600)}. That is over the 4-day limit.` : `The oldest came ${span(oldest * 3600)} ago. The limit is 4 days.`;
     tabs.replaceChildren(...Object.entries(FILTERS).map(([key, [name, test]]) => {
       const n = all.filter(test).length;

@@ -23,6 +23,7 @@ from starr.core_system import CoreError, CoreSystem, PolicyNotFound
 from starr.files import FileProblem, download, file_name, to_images
 from starr.pipeline import Pipeline
 from starr.reader import ReaderError
+from starr import samples
 from starr.store import Store
 from tests.test_pages import words
 
@@ -105,6 +106,36 @@ class PipelineCase(unittest.TestCase):
         return json.loads(row["result"])
 
 
+class SampleClaims(PipelineCase):
+    PAGES = {"bill_p1": bill(), "sum_p1": SUMMARY}
+
+    def sample(self, claim_id):
+        folder = Path(self.folder) / "in"
+        folder.mkdir(exist_ok=True)
+        for name in ("bill.pdf", "sum.pdf"):
+            (folder / name).write_bytes(blank_pdf("http://x/" + name))
+        (folder / "claims.json").write_text(json.dumps([{"claim_id": claim_id, "policy_number": "POL1", "network": True, "files": ["bill.pdf", "sum.pdf"]}]))
+        return samples.load(self.store, folder, "SAMPLE")
+
+    def test_a_real_claim_is_never_a_copy_of_a_sample(self):
+        self.sample("1")
+        r = self.run_claim({f"{n:02}_{k}": v for n, (k, v) in enumerate(self.PAGES.items(), 1)} | self.PAGES, files=["http://x/bill.pdf", "http://x/sum.pdf"])
+        self.assertEqual((r["decision"], r["fraud_flags"]), ("approve", []))
+        self.assertEqual(self.store.claim("SAMPLE-1")["status"], "ready")
+        r = self.run_claim(self.PAGES, claim_id="A2")  # two real claims are still compared
+        self.assertEqual(r["fraud_flags"], ["duplicate_bill"])
+
+    def test_samples_are_compared_with_each_other(self):
+        self.assertEqual((self.sample("1"), self.sample("1"), self.sample("2")), (1, 0, 1))
+        self.run_claim({f"{n:02}_{k}": v for n, (k, v) in enumerate(self.PAGES.items(), 1)} | self.PAGES)
+        self.assertEqual(json.loads(self.store.claim("SAMPLE-2")["result"])["fraud_flags"], ["duplicate_bill"])
+
+    def test_samples_wait_for_real_claims(self):
+        self.sample("1")
+        self.store.add("A1", "POL1", {"files": [], "network": True})
+        self.assertEqual(self.store.take()["claim_id"], "A1")
+
+
 class Claims(PipelineCase):
     def test_a_correct_claim_is_approved(self):
         r = self.run_claim({"bill_p1": bill(), "sum_p1": SUMMARY})
@@ -149,6 +180,7 @@ class Claims(PipelineCase):
     def test_another_name(self):
         r = self.run_claim({"bill_p1": bill(name="Anita Sharma"), "sum_p1": SUMMARY})
         self.assertEqual((r["decision"], r["fraud_flags"]), ("query", ["name_age_mismatch"]))
+        self.assertEqual(r["fields"]["patient_name"], "Meera Kulshreshtha")  # the member, and not the other person
 
     def test_duplicate_is_flagged_on_the_later_claim_only(self):
         pages = {"bill_p1": bill(), "sum_p1": SUMMARY}

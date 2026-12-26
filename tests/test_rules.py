@@ -263,6 +263,21 @@ class CheckTheClaimFirst(unittest.TestCase):
         r = calculate(make({"Room rent": 20000, "Room charges": 30000}, room_rate=Decimal(10000), room_days=5))
         self.assertEqual((r.decision, r.payable), ("partial", 30000))
 
+    def day_by_day(self, rates, limit_changes=None):
+        """A bill that prints the room and the nursing again for each day."""
+        lines = [BillLine(k, Decimal(a), "p1") for rate in rates for k, a in (("Bed charges - Single room", rate), ("Nursing", 500))]
+        return calculate(replace(make(), lines=lines, room_rate=None, room_days=None, rooms=[("Bed charges - Single room", Decimal(r), 1) for r in rates]))
+
+    def test_the_same_room_printed_for_each_day_has_the_limit_each_day(self):
+        r = self.day_by_day([2800] * 4)  # below the limit of 6,000 a day
+        self.assertEqual((r.decision, r.payable), ("approve", 13200))
+        r = self.day_by_day([12000] * 4)  # twice the limit: room 4 x 6,000, nursing half
+        self.assertEqual((r.decision, r.payable), ("partial", 25000))
+
+    def test_two_rates_with_one_name_share_the_limits_of_their_days(self):
+        r = self.day_by_day([12000, 5000])
+        self.assertEqual((r.decision, sum(l.payable for l in r.lines if l.label.startswith("Bed"))), ("query", 11000))
+
     def test_room_rent_that_does_not_fit_the_days_is_a_query(self):
         self.assertEqual(calculate(make({"Room rent": 51000}, room_rate=Decimal(12000), room_days=2, is_icu=True)).decision, "query")
 

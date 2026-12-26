@@ -209,6 +209,7 @@ def flexible(pattern: str) -> str:
 ANY = "|".join(f"(?P<{k}>{flexible(v)})" for k, v in LABELS.items())
 WITH_COLON = re.compile(rf"(?<![A-Za-z])(?:{ANY})\s*\.?\s*[:;]", re.I)
 WHOLE_BOX = re.compile(rf"(?:{ANY})\s*[.:;\-]*", re.I)
+BOTH_LANGUAGES = re.compile(r"\W*(?:\w\W*)?[(/]\s*([A-Za-z][A-Za-z ]+)\)?\s*[:\-]*")  # "रोग (Diagnosis)": of the Hindi word the reader leaves one letter or none
 
 
 LOOKS_RIGHT = {  # a value that cannot belong to its label is the next heading. The value then stands below: "Illness | What was done"
@@ -243,6 +244,11 @@ def fields_of(rows: list[list[Item]]) -> tuple[dict[str, str], dict[str, list]]:
         found = []  # (item number, start in the item, end in the item, name)
         for i, item in enumerate(row):
             whole = WHOLE_BOX.fullmatch(item.text)
+            both = None if whole else BOTH_LANGUAGES.fullmatch(item.text)
+            other = both and WHOLE_BOX.fullmatch(both[1])
+            if other:
+                found.append((i, 0, len(item.text), other.lastgroup))
+                continue
             matches = [whole] if whole else WITH_COLON.finditer(item.text)
             found += [(i, m.start(), m.end(), m.lastgroup) for m in matches]
         for k, (i, _, end, name) in enumerate(found):
